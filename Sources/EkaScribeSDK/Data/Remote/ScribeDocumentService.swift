@@ -12,6 +12,7 @@ protocol ScribeDocumentServiceProtocol: Sendable {
     func deleteSession(_ sessionId: String) async -> NetworkResult<EmptyResponse>
     /// Downloads a presigned file. Presigned URLs carry their own signature, so no auth header is sent.
     func download(_ url: URL) async throws -> Data
+    func upload(_ body: Data, to url: URL) async throws
 }
 
 final class ScribeDocumentService: ScribeDocumentServiceProtocol, @unchecked Sendable {
@@ -59,5 +60,15 @@ final class ScribeDocumentService: ScribeDocumentServiceProtocol, @unchecked Sen
             throw ScribeException(code: .unknown, message: "Download failed with status \(http.statusCode)")
         }
         return data
+    }
+
+    func upload(_ body: Data, to url: URL) async throws {
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("text/plain", forHTTPHeaderField: "Content-Type")
+        let (_, response) = try await urlSession.upload(for: request, from: body)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw ScribeException(code: .unknown, message: "Upload failed with status \(http.statusCode)")
+        }
     }
 }

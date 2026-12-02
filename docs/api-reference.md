@@ -333,6 +333,7 @@ These mirror the web SDK's `sessions` and `documents` managers. All return `Resu
 | `getDocument(_:) -> ScribeDocumentDetail` | `GET /voice/api/v1/documents/{id}` | One document: metadata, `editorJSON` (TipTap) and `isPublished`. |
 | `downloadDocumentContent(_:isBase64Encoded:) -> String` | presigned URL | Downloads content without an auth header. Notes are base64 and decoded; pass `false` for transcripts. |
 | `saveDocument(sessionId:documentId:type:name:editorJSON:publish:)` | `POST /voice/api/v1/documents` | Creates a document, or updates the one `documentId` names. |
+| `saveDocumentContent(sessionId:documentId:markdown:)` | `POST /voice/api/v1/documents`, then `PUT` edit URL | Saves a document's text: gets its edit URL and uploads the markdown base64-encoded, as the web editor does. |
 | `deleteDocument(_:)` | `DELETE /voice/api/v1/documents/{id}` | |
 | `publishDocument(sessionId:documentId:sections:documentType:)` | `POST /voice/api/v1/sessions/{sid}/documents/{did}/publish` | Publishes a structured note to the EMR. Body `{ sections, publish_document_type }`; at least one section is required. `order` is renumbered from the array order. |
 | `addSessionContext(_:context:)` | `PATCH /voice/api/v1/sessions/{id}/context` | Adds past sessions, documents, attachments or visits as context. |

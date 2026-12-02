@@ -86,6 +86,27 @@ public extension EkaScribe {
         }
     }
 
+    /// Saves a document's text, as the web editor does on every pause in typing: asks for the
+    /// document's edit URL, then uploads the markdown base64-encoded. Notes are read back with
+    /// `downloadDocumentContent`.
+    func saveDocumentContent(sessionId: String, documentId: String, markdown: String) async -> Result<Void, Error> {
+        let detail: ScribeDocumentDetail
+        switch await saveDocument(sessionId: sessionId, documentId: documentId) {
+        case .success(let value): detail = value
+        case .failure(let error): return .failure(error)
+        }
+        guard let url = detail.presignedURL else {
+            return .failure(ScribeDocumentError(statusCode: -1, message: "Document \(documentId) has no edit URL"))
+        }
+        do {
+            let service = try requireDocumentService()
+            try await service.upload(Data(markdown.utf8).base64EncodedData(), to: url)
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
     func deleteDocument(_ documentId: String) async -> Result<Void, Error> {
         await perform({ await $0.deleteDocument(documentId) }) { _ in () }
     }
