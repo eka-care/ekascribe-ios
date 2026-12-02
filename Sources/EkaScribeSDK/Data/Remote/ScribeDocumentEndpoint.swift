@@ -10,6 +10,7 @@ enum ScribeDocumentEndpoint: RequestProvider {
     case publishDocument(sessionId: String, documentId: String, body: PublishDocumentRequest)
     case addSessionContext(sessionId: String, body: SessionContextRequest)
     case deleteSession(sessionId: String)
+    case suggestDoctors(name: String, specialization: String?)
 
     var path: String {
         switch self {
@@ -25,12 +26,14 @@ enum ScribeDocumentEndpoint: RequestProvider {
             return "/voice/api/v1/sessions/\(sessionId)/context"
         case .deleteSession(let sessionId):
             return "/voice/api/v2/transaction/\(sessionId)"
+        case .suggestDoctors:
+            return "/voice/api/v1/doctors/suggest"
         }
     }
 
     var method: HTTPMethod {
         switch self {
-        case .getSessionDetails, .getDocument:
+        case .getSessionDetails, .getDocument, .suggestDoctors:
             return .get
         case .saveDocument, .publishDocument:
             return .post
@@ -46,7 +49,7 @@ enum ScribeDocumentEndpoint: RequestProvider {
         case .saveDocument(let body): return body
         case .publishDocument(_, _, let body): return body
         case .addSessionContext(_, let body): return body
-        case .getSessionDetails, .getDocument, .deleteDocument, .deleteSession: return nil
+        case .getSessionDetails, .getDocument, .deleteDocument, .deleteSession, .suggestDoctors: return nil
         }
     }
 
@@ -54,6 +57,10 @@ enum ScribeDocumentEndpoint: RequestProvider {
         switch self {
         case .getSessionDetails(_, let presigned):
             return ["presigned": presigned ? "true" : "false"]
+        case .suggestDoctors(let name, let specialization):
+            var items = ["name": name]
+            if let specialization, !specialization.isEmpty { items["specialization"] = specialization }
+            return items
         default:
             return [:]
         }

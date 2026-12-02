@@ -107,6 +107,16 @@ public extension EkaScribe {
         }
     }
 
+    /// Doctors to refer to, by name, as the web's referral search offers them.
+    func suggestDoctors(name: String, specialization: String? = nil) async -> Result<[ScribeDoctorSuggestion], Error> {
+        await perform({ await $0.suggestDoctors(name: name, specialization: specialization) }) { response in
+            (response.doctors ?? []).compactMap { dto in
+                guard let id = dto.doctorId, let name = dto.name, !id.isEmpty, !name.isEmpty else { return nil }
+                return ScribeDoctorSuggestion(doctorId: id, name: name, specialization: dto.specialization, city: dto.city)
+            }
+        }
+    }
+
     func deleteDocument(_ documentId: String) async -> Result<Void, Error> {
         await perform({ await $0.deleteDocument(documentId) }) { _ in () }
     }

@@ -10,6 +10,7 @@ protocol ScribeDocumentServiceProtocol: Sendable {
     func publishDocument(sessionId: String, documentId: String, _ request: PublishDocumentRequest) async -> NetworkResult<EmptyResponse>
     func addSessionContext(_ sessionId: String, _ request: SessionContextRequest) async -> NetworkResult<EmptyResponse>
     func deleteSession(_ sessionId: String) async -> NetworkResult<EmptyResponse>
+    func suggestDoctors(name: String, specialization: String?) async -> NetworkResult<DoctorSuggestionsResponse>
     /// Downloads a presigned file. Presigned URLs carry their own signature, so no auth header is sent.
     func download(_ url: URL) async throws -> Data
     func upload(_ body: Data, to url: URL) async throws
@@ -52,6 +53,10 @@ final class ScribeDocumentService: ScribeDocumentServiceProtocol, @unchecked Sen
 
     func deleteSession(_ sessionId: String) async -> NetworkResult<EmptyResponse> {
         await networkClient.execute(ScribeDocumentEndpoint.deleteSession(sessionId: sessionId))
+    }
+
+    func suggestDoctors(name: String, specialization: String?) async -> NetworkResult<DoctorSuggestionsResponse> {
+        await networkClient.execute(ScribeDocumentEndpoint.suggestDoctors(name: name, specialization: specialization))
     }
 
     func download(_ url: URL) async throws -> Data {
