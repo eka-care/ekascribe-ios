@@ -11,6 +11,8 @@ public final class EkaScribe: @unchecked Sendable {
     private var dataManager: DataManager?
     private var networkClient: ScribeNetworkClient?
     private var apiService: ScribeAPIServiceProtocol?
+    /// Sessions and documents (v1). Internal so `EkaScribe+Documents.swift` can reach it.
+    var documentService: ScribeDocumentServiceProtocol?
     private var modelDownloader: ModelDownloader?
     private var networkMonitor: NetworkMonitor?
     private var isInitialized = false
@@ -109,6 +111,7 @@ public final class EkaScribe: @unchecked Sendable {
         self.dataManager = dataManager
         self.networkClient = networkClient
         self.apiService = apiService
+        self.documentService = ScribeDocumentService(networkClient: networkClient)
         self.modelDownloader = downloader
         self.isInitialized = true
 
@@ -424,6 +427,7 @@ public final class EkaScribe: @unchecked Sendable {
         dataManager = nil
         networkClient = nil
         apiService = nil
+        documentService = nil
         modelDownloader = nil
         networkMonitor = nil
         config = nil
@@ -457,6 +461,13 @@ public final class EkaScribe: @unchecked Sendable {
             throw notInitializedError()
         }
         return apiService
+    }
+
+    func requireDocumentService() throws -> ScribeDocumentServiceProtocol {
+        guard isInitialized, let documentService else {
+            throw notInitializedError()
+        }
+        return documentService
     }
 
     private func notInitializedError() -> ScribeError {

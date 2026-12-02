@@ -323,6 +323,25 @@ Tears down all internal components and resets the singleton to an uninitialized 
 
 ---
 
+### Sessions and documents (v1)
+
+These mirror the web SDK's `sessions` and `documents` managers. All return `Result`; server rejections come back as `ScribeDocumentError` (`statusCode`, `message`, `errorCode`).
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `getSessionDetails(_:presigned:) -> ScribeSessionDetails` | `GET /voice/api/v1/sessions/{id}?presigned=` | The session and every document it produced (`notes`, `transcripts`, `context`), each with a presigned content URL. `document(forTemplateId:)` finds e.g. the Eka EMR note. |
+| `getDocument(_:) -> ScribeDocumentDetail` | `GET /voice/api/v1/documents/{id}` | One document: metadata, `editorJSON` (TipTap) and `isPublished`. |
+| `downloadDocumentContent(_:isBase64Encoded:) -> String` | presigned URL | Downloads content without an auth header. Notes are base64 and decoded; pass `false` for transcripts. |
+| `saveDocument(sessionId:documentId:type:name:editorJSON:publish:)` | `POST /voice/api/v1/documents` | Creates a document, or updates the one `documentId` names. |
+| `deleteDocument(_:)` | `DELETE /voice/api/v1/documents/{id}` | |
+| `publishDocument(sessionId:documentId:sections:documentType:)` | `POST /voice/api/v1/sessions/{sid}/documents/{did}/publish` | Publishes a structured note to the EMR. Body `{ sections, publish_document_type }`; at least one section is required. `order` is renumbered from the array order. |
+| `addSessionContext(_:context:)` | `PATCH /voice/api/v1/sessions/{id}/context` | Adds past sessions, documents, attachments or visits as context. |
+| `deleteSession(_:)` | `DELETE /voice/api/v2/transaction/{id}` | Deletes the session and its documents. |
+
+`ScribeSection` is the web's section shape: `key`, `displayName`, `kind` (`ScribeSectionKind`: `LIST`, `TABLE`, `KEY_VALUE`, `NARRATIVE`, `MEDICATION_TABLE`, `VITAL_TABLE`, `LAB_RESULTS`, `LAB_INVESTIGATIONS`, `PROCEDURES`, `PATIENT_MEDICAL_HISTORY`, `EXAMINATION_FINDINGS`, `DIAGNOSIS`, `FOLLOW_UP`, `IP_ADMISSION`, `REFERRAL`, `SYMPTOMS`), `payload` (`ScribeJSONValue`), `order`, `status`, `editedByUser`. Table kinds use `{ headers: [{key, label, type}], rows: [{…}] }`. A row is coded when it carries one of `ScribeEntityCodeKeys.all` (`symptom_id`, `medication_id`, …); otherwise its title is free text.
+
+---
+
 ## EkaScribeConfig
 
 ```swift
