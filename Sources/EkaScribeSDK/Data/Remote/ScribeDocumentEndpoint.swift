@@ -11,6 +11,7 @@ enum ScribeDocumentEndpoint: RequestProvider {
     case addSessionContext(sessionId: String, body: SessionContextRequest)
     case deleteSession(sessionId: String)
     case suggestDoctors(name: String, specialization: String?)
+    case vaultUpload(sessionId: String, documentId: String, documentType: String?)
 
     var path: String {
         switch self {
@@ -28,12 +29,14 @@ enum ScribeDocumentEndpoint: RequestProvider {
             return "/voice/api/v2/transaction/\(sessionId)"
         case .suggestDoctors:
             return "/voice/api/v1/doctors/suggest"
+        case .vaultUpload(let sessionId, let documentId, _):
+            return "/voice/api/v1/sessions/\(sessionId)/documents/\(documentId)/vault-upload"
         }
     }
 
     var method: HTTPMethod {
         switch self {
-        case .getSessionDetails, .getDocument, .suggestDoctors:
+        case .getSessionDetails, .getDocument, .suggestDoctors, .vaultUpload:
             return .get
         case .saveDocument, .publishDocument:
             return .post
@@ -49,7 +52,7 @@ enum ScribeDocumentEndpoint: RequestProvider {
         case .saveDocument(let body): return body
         case .publishDocument(_, _, let body): return body
         case .addSessionContext(_, let body): return body
-        case .getSessionDetails, .getDocument, .deleteDocument, .deleteSession, .suggestDoctors: return nil
+        case .getSessionDetails, .getDocument, .deleteDocument, .deleteSession, .suggestDoctors, .vaultUpload: return nil
         }
     }
 
@@ -61,6 +64,8 @@ enum ScribeDocumentEndpoint: RequestProvider {
             var items = ["name": name]
             if let specialization, !specialization.isEmpty { items["specialization"] = specialization }
             return items
+        case .vaultUpload(_, _, let documentType):
+            return documentType.map { ["publish_document_type": $0] } ?? [:]
         default:
             return [:]
         }

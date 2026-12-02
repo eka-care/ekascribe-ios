@@ -141,6 +141,38 @@ public extension EkaScribe {
         return await perform({ await $0.publishDocument(sessionId: sessionId, documentId: documentId, request) }) { _ in () }
     }
 
+    /// Adds the published note's PDF to the patient's records, as the web does alongside
+    /// `publishDocument`: gets the vault's upload form for the document, then posts the PDF to it.
+    func uploadPublishedPDF(
+        sessionId: String,
+        documentId: String,
+        pdf: Data,
+        documentType: ScribePublishDocumentType? = .prescription
+    ) async -> Result<Void, Error> {
+        do {
+            let service = try requireDocumentService()
+            let form: VaultUploadResponse.VaultUploadForm
+            switch await service.getVaultUploadForm(sessionId: sessionId, documentId: documentId, documentType: documentType?.rawValue) {
+            case .success(let response, _):
+                guard let upload = response.data?.upload else {
+                    return .failure(ScribeDocumentError(statusCode: -1, message: "The records upload form is missing"))
+                }
+                form = upload
+            case .serverError(let statusCode, let message, let errorCode):
+                return .failure(ScribeDocumentError(statusCode: statusCode, message: message, errorCode: errorCode))
+            case .networkError(let error), .unknownError(let error):
+                return .failure(error)
+            }
+            guard let url = URL(string: form.url) else {
+                return .failure(ScribeDocumentError(statusCode: -1, message: "The records upload URL is invalid"))
+            }
+            try await service.postForm(url: url, fields: form.fields, file: pdf, fileName: "document.pdf", mimeType: "application/pdf")
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
     // MARK: - Helpers
 
     private func perform<Response, Output>(
