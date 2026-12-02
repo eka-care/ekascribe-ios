@@ -432,7 +432,7 @@ private final class SequentialMockAPI: ScribeAPIServiceProtocol {
     }
 
     func getTemplates() async -> NetworkResult<TemplatesResponse> {
-        .success(TemplatesResponse(data: nil), statusCode: 200)
+        .success(TemplatesResponse(items: nil), statusCode: 200)
     }
 
     func updateTemplates(_ request: UpdateTemplatesRequest) async -> NetworkResult<UpdateTemplateResponse> {
@@ -444,7 +444,7 @@ private final class SequentialMockAPI: ScribeAPIServiceProtocol {
     }
 
     func updateUserConfig(_ request: UpdateUserConfigRequest) async -> NetworkResult<UpdateUserConfigResponse> {
-        .success(UpdateUserConfigResponse(message: nil, status: nil, error: nil), statusCode: 200)
+        .success(UpdateUserConfigResponse(message: nil, status: nil, result: nil, error: nil), statusCode: 200)
     }
 
     func getHistory(count: Int?) async -> NetworkResult<HistoryResponse> {

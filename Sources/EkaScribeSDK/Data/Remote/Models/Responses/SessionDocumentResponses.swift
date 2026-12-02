@@ -103,36 +103,3 @@ struct DocumentDTO: Decodable {
 struct EmptyResponse: Decodable {
     init(from decoder: Decoder) throws {}
 }
-
-/// `GET /voice/api/v1/doctors/suggest`
-struct DoctorSuggestionsResponse: Decodable {
-    let doctors: [DoctorSuggestionDTO]?
-}
-
-struct DoctorSuggestionDTO: Decodable {
-    let doctorId: String?
-    let name: String?
-    let specialization: String?
-    let city: String?
-
-    enum CodingKeys: String, CodingKey {
-        case doctorId = "doctor_id"
-        case name
-        case specialization
-        case city
-    }
-}
-
-/// `GET /voice/api/v1/sessions/{id}/documents/{id}/vault-upload`: a presigned S3 form for the PDF.
-struct VaultUploadResponse: Decodable {
-    struct Payload: Decodable {
-        let upload: VaultUploadForm?
-    }
-
-    struct VaultUploadForm: Decodable {
-        let url: String
-        let fields: [String: String]
-    }
-
-    let data: Payload?
-}

@@ -331,21 +331,6 @@ public struct ScribeSection: Codable, Sendable, Hashable, Identifiable {
 
 /// Keys that hold a standard-terminology code in a section row. A row whose title has none
 /// of them is free text ("not codified"). Mirrors `entity-code-keys.ts` on the web.
-/// A doctor the referral search found.
-public struct ScribeDoctorSuggestion: Sendable, Hashable {
-    public let doctorId: String
-    public let name: String
-    public let specialization: String?
-    public let city: String?
-
-    public init(doctorId: String, name: String, specialization: String?, city: String?) {
-        self.doctorId = doctorId
-        self.name = name
-        self.specialization = specialization
-        self.city = city
-    }
-}
-
 public enum ScribeEntityCodeKeys {
     public static let all: Set<String> = [
         "eka_code", "eka_id", "ekaId", "ekaid",
