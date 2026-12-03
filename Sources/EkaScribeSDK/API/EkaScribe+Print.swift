@@ -1,10 +1,7 @@
 import Foundation
 
-/// Printing: the letterhead the doctor set in Scribe settings, as the web prints with it.
 public extension EkaScribe {
 
-    /// The Scribe print letterhead (`GET /voice/api/v2/config/`, `data.header` and `data.footer`).
-    /// `nil` when the doctor hasn't set one; the caller then falls back to the Rx pad's letterhead.
     func getPrintLetterhead() async -> Result<ScribePrintLetterhead?, Error> {
         let api: ScribeAPIServiceProtocol
         do {

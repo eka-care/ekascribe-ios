@@ -1,6 +1,5 @@
 import Foundation
 
-/// A doctor the referral search found.
 public struct ScribeDoctorSuggestion: Sendable, Hashable {
     public let doctorId: String
     public let name: String

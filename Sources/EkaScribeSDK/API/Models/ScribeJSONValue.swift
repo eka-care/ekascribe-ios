@@ -1,7 +1,5 @@
 import Foundation
 
-/// Any JSON value. Section payloads and document fields whose shape depends on the section
-/// kind or the backend version are kept as `ScribeJSONValue`, so they round-trip unchanged.
 public enum ScribeJSONValue: Codable, Sendable, Hashable {
     case string(String)
     case number(Double)
@@ -71,8 +69,6 @@ public enum ScribeJSONValue: Codable, Sendable, Hashable {
         }
     }
 
-    /// The value as display text: strings as is, whole numbers without a decimal point,
-    /// booleans as "true"/"false". Nil for null, objects, arrays and blank strings.
     public var stringValue: String? {
         switch self {
         case .string(let value):

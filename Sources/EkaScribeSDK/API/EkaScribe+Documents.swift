@@ -1,14 +1,9 @@
 import Foundation
 
-/// Sessions and documents, mirroring the web SDK's `sessions` and `documents` managers:
-/// read a session and its documents, read and save a document, publish a structured note
-/// to the EMR, add context, and delete.
 public extension EkaScribe {
 
     // MARK: - Sessions
 
-    /// The session and every document it produced. With `presigned`, each document carries a
-    /// short-lived download URL for its content.
     func getSessionDetails(_ sessionId: String, presigned: Bool = true) async -> Result<ScribeSessionDetails, Error> {
         await perform({ await $0.getSessionDetails(sessionId, presigned: presigned) }) { response in
             guard let data = response.data else {
@@ -18,13 +13,10 @@ public extension EkaScribe {
         }
     }
 
-    /// Deletes the session and its documents on the server.
     func deleteSession(_ sessionId: String) async -> Result<Void, Error> {
         await perform({ await $0.deleteSession(sessionId) }) { _ in () }
     }
 
-    /// Adds context (past sessions, documents, attachments, visits) the notes should draw on.
-    /// `context` is sent as is, e.g. `["visits": [["visit_id": "…"]]]`.
     func addSessionContext(_ sessionId: String, context: ScribeJSONValue) async -> Result<Void, Error> {
         await perform({ await $0.addSessionContext(sessionId, SessionContextRequest(context: context)) }) { _ in () }
     }
@@ -40,8 +32,6 @@ public extension EkaScribe {
         }
     }
 
-    /// Downloads a document's content from its presigned URL. Notes come base64-encoded and are
-    /// decoded; transcripts are plain text. Returns UTF-8 text.
     func downloadDocumentContent(_ url: URL, isBase64Encoded: Bool = true) async -> Result<String, Error> {
         do {
             let service = try requireDocumentService()
@@ -60,8 +50,6 @@ public extension EkaScribe {
         }
     }
 
-    /// Creates a document in the session, or updates the one `documentId` names.
-    /// `editorJSON` is the TipTap document the web editor saves.
     func saveDocument(
         sessionId: String,
         documentId: String? = nil,
@@ -86,9 +74,6 @@ public extension EkaScribe {
         }
     }
 
-    /// Saves a document's text, as the web editor does on every pause in typing: asks for the
-    /// document's edit URL, then uploads the markdown base64-encoded. Notes are read back with
-    /// `downloadDocumentContent`.
     func saveDocumentContent(sessionId: String, documentId: String, markdown: String) async -> Result<Void, Error> {
         let detail: ScribeDocumentDetail
         switch await saveDocument(sessionId: sessionId, documentId: documentId) {
@@ -111,8 +96,6 @@ public extension EkaScribe {
         await perform({ await $0.deleteDocument(documentId) }) { _ in () }
     }
 
-    /// Publishes a structured note to the EMR. The backend requires at least one section.
-    /// `documentType` is fixed by the first publish of the document.
     func publishDocument(
         sessionId: String,
         documentId: String,
@@ -131,8 +114,6 @@ public extension EkaScribe {
         return await perform({ await $0.publishDocument(sessionId: sessionId, documentId: documentId, request) }) { _ in () }
     }
 
-    /// Adds the published note's PDF to the patient's records, as the web does alongside
-    /// `publishDocument`: gets the vault's upload form for the document, then posts the PDF to it.
     func uploadPublishedPDF(
         sessionId: String,
         documentId: String,
@@ -251,7 +232,6 @@ public extension EkaScribe {
     }
 }
 
-/// A sessions or documents call the server rejected.
 public struct ScribeDocumentError: LocalizedError, Sendable {
     public let statusCode: Int
     public let message: String

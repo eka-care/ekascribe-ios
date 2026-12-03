@@ -2,12 +2,9 @@ import Foundation
 
 // MARK: - Session details
 
-/// A session as the v1 sessions API returns it: its state and every document it produced
-/// (notes, transcript, context). Mirrors `TGetV1SessionDetailsData` in the web SDK.
 public struct ScribeSessionDetails: Sendable {
     public let sessionId: String
     public let status: String?
-    /// "init", "recording_started", "commit", …
     public let userStatus: String?
     public let createdAt: Date?
     public let patient: ScribePatientInfo?
@@ -35,7 +32,6 @@ public struct ScribeSessionDetails: Sendable {
         self.documents = documents
     }
 
-    /// Generated notes, oldest first (the order the web shows tabs in).
     public var notes: [ScribeSessionDocument] {
         documents.filter { $0.documentType == .notes || $0.documentType == .custom }
     }
@@ -48,7 +44,6 @@ public struct ScribeSessionDetails: Sendable {
         documents.filter { $0.documentType == .context }
     }
 
-    /// The structured prescription (Eka EMR) document, when the session produced one.
     public func document(forTemplateId templateId: String) -> ScribeSessionDocument? {
         documents.first { $0.templateId == templateId }
     }
@@ -109,8 +104,6 @@ public struct ScribeDocumentIssue: Sendable, Hashable {
     }
 }
 
-/// One document of a session. Content is not inline: fetch it with `EkaScribe.getDocument`
-/// or download `presignedURL` with `EkaScribe.downloadDocumentContent`.
 public struct ScribeSessionDocument: Sendable, Identifiable, Hashable {
     public var id: String { documentId }
     public let documentId: String
@@ -118,7 +111,6 @@ public struct ScribeSessionDocument: Sendable, Identifiable, Hashable {
     public let templateId: String?
     public let name: String?
     public let documentType: ScribeDocumentType
-    /// Content format: "markdown", "json", "eka_emr", …
     public let format: String?
     public let status: ScribeDocumentStatus
     public let errors: [ScribeDocumentIssue]
@@ -161,7 +153,6 @@ public struct ScribeSessionDocument: Sendable, Identifiable, Hashable {
         self.publishDocumentType = publishDocumentType
     }
 
-    /// When the document was last published to the EMR, from `publish.emr_webhook`.
     public var lastPublishedAt: Date? {
         guard let webhook = publish?["emr_webhook"],
               webhook["status"]?.stringValue != "unpublished" else { return nil }
@@ -170,7 +161,6 @@ public struct ScribeSessionDocument: Sendable, Identifiable, Hashable {
     }
 }
 
-/// A single document fetched by id: metadata plus its editor JSON when it has one.
 public struct ScribeDocumentDetail: Sendable {
     public let documentId: String
     public let sessionId: String?
@@ -179,7 +169,6 @@ public struct ScribeDocumentDetail: Sendable {
     public let format: String?
     public let status: ScribeDocumentStatus
     public let presignedURL: URL?
-    /// The rich-text editor document (TipTap JSON) the web saves for edited notes.
     public let editorJSON: ScribeJSONValue?
     public let publishedAt: Date?
     public let contentUpdatedAt: Date?
@@ -208,7 +197,6 @@ public struct ScribeDocumentDetail: Sendable {
         self.contentUpdatedAt = contentUpdatedAt
     }
 
-    /// Published, and not edited since.
     public var isPublished: Bool {
         guard let publishedAt else { return false }
         guard let contentUpdatedAt else { return true }
@@ -218,7 +206,6 @@ public struct ScribeDocumentDetail: Sendable {
 
 // MARK: - Publish
 
-/// What the doctor files a published document as. The first publish fixes it.
 public enum ScribePublishDocumentType: String, Codable, Sendable, CaseIterable {
     case prescription
     case labReport = "lab_report"
@@ -232,7 +219,6 @@ public enum ScribePublishDocumentType: String, Codable, Sendable, CaseIterable {
 
 // MARK: - Structured sections
 
-/// The render kinds the scribe backend gives a section. Mirrors `SECTION_KINDS` on the web.
 public enum ScribeSectionKind: String, Codable, Sendable, CaseIterable {
     case list = "LIST"
     case table = "TABLE"
@@ -271,14 +257,6 @@ public struct ScribeSectionStatus: Codable, Sendable, Hashable {
     }
 }
 
-/// One section of a structured note, in the shape the publish endpoint takes.
-///
-/// `payload` depends on `kind`:
-/// - table kinds: `{ "headers": [{key, label, type}], "rows": [{<key>: value, <code key>: id}] }`
-/// - `LIST`: `{ "items": [String] }`
-/// - `KEY_VALUE`: `{ "items": [{key, value}] }`
-/// - `NARRATIVE`: `{ "markdown": String }`
-/// - `FOLLOW_UP`: `{ "date": ISO date, "interval": String, "notes": String }`
 public struct ScribeSection: Codable, Sendable, Hashable, Identifiable {
     public var id: String { key }
     public var key: String
@@ -329,8 +307,6 @@ public struct ScribeSection: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// Keys that hold a standard-terminology code in a section row. A row whose title has none
-/// of them is free text ("not codified"). Mirrors `entity-code-keys.ts` on the web.
 public enum ScribeEntityCodeKeys {
     public static let all: Set<String> = [
         "eka_code", "eka_id", "ekaId", "ekaid",
@@ -346,7 +322,6 @@ public enum ScribeEntityCodeKeys {
 // MARK: - Dates
 
 enum ScribeDateParsing {
-    /// Accepts seconds or milliseconds since 1970.
     static func date(fromEpoch value: Double) -> Date {
         Date(timeIntervalSince1970: value > 1e11 ? value / 1000 : value)
     }

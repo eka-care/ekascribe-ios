@@ -11,7 +11,6 @@ public final class EkaScribe: @unchecked Sendable {
     private var dataManager: DataManager?
     private var networkClient: ScribeNetworkClient?
     private var apiService: ScribeAPIServiceProtocol?
-    /// Sessions and documents (v1). Internal so `EkaScribe+Documents.swift` can reach it.
     var documentService: ScribeDocumentServiceProtocol?
     private var modelDownloader: ModelDownloader?
     private var networkMonitor: NetworkMonitor?

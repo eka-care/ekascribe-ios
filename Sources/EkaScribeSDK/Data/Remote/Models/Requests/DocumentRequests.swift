@@ -1,6 +1,5 @@
 import Foundation
 
-/// `POST /voice/api/v1/documents`: creates a document, or updates it when `documentId` is set.
 struct SaveDocumentRequest: Encodable {
     let sessionId: String
     let type: String?
@@ -29,7 +28,6 @@ struct SaveDocumentRequest: Encodable {
     }
 }
 
-/// `POST /voice/api/v1/sessions/{sessionId}/documents/{documentId}/publish`
 struct PublishDocumentRequest: Encodable {
     let sections: [ScribeSection]
     let publishDocumentType: ScribePublishDocumentType?
@@ -46,7 +44,6 @@ struct PublishDocumentRequest: Encodable {
     }
 }
 
-/// `PATCH /voice/api/v1/sessions/{sessionId}/context`
 struct SessionContextRequest: Encodable {
     let context: ScribeJSONValue
 }

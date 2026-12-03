@@ -1,6 +1,5 @@
 import Foundation
 
-/// `GET /voice/api/v1/sessions/{id}`
 struct SessionDetailsResponse: Decodable {
     let data: SessionDetailsDTO?
 }
@@ -66,7 +65,6 @@ struct DocumentIssueDTO: Decodable {
     let msg: String?
 }
 
-/// `GET /voice/api/v1/documents/{id}` and `POST /voice/api/v1/documents`
 struct DocumentResponse: Decodable {
     let data: DocumentDTO?
 }
@@ -99,7 +97,6 @@ struct DocumentDTO: Decodable {
     }
 }
 
-/// Responses whose body the SDK does not read beyond success or failure.
 struct EmptyResponse: Decodable {
     init(from decoder: Decoder) throws {}
 }

@@ -51,7 +51,6 @@ final class ScribeDocumentService: ScribeDocumentServiceProtocol, @unchecked Sen
         let boundary = "Boundary-\(UUID().uuidString)"
         var body = Data()
         func append(_ text: String) { body.append(Data(text.utf8)) }
-        // S3 checks the policy fields in the order given; `file` must come last.
         for (key, value) in fields.sorted(by: { $0.key < $1.key }) {
             append("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)\r\n")
         }

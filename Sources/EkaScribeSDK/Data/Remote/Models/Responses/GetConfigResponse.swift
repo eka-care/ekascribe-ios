@@ -10,7 +10,6 @@ struct GetConfigResponse: Decodable {
         let maxSelection: MaxSelectionConfig?
         let selectedPreferences: SelectedPreferencesDTO?
         let myTemplates: [TemplateItemDTO]?
-        /// Print letterhead set in Scribe settings; `nil` when the doctor hasn't set one.
         var header: PrintSectionDTO? = nil
         var footer: PrintSectionDTO? = nil
 
@@ -26,8 +25,6 @@ struct GetConfigResponse: Decodable {
         }
     }
 
-    /// `{ type: "image", url, width, height, unit }`, or `{ type: "margin", width, height, unit }`
-    /// for blank space of that size.
     struct PrintSectionDTO: Decodable {
         let type: String?
         let url: String?

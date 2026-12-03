@@ -1,7 +1,6 @@
 import Alamofire
 import Foundation
 
-/// Session and document endpoints of the v1 sessions API, as the web SDK calls them.
 enum ScribeDocumentEndpoint: RequestProvider {
     case getSessionDetails(sessionId: String, presigned: Bool)
     case getDocument(documentId: String)

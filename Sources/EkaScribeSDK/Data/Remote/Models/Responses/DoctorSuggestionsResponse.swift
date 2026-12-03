@@ -1,6 +1,5 @@
 import Foundation
 
-/// `GET /voice/api/v1/doctors/suggest`
 struct DoctorSuggestionsResponse: Decodable {
     let doctors: [DoctorSuggestionDTO]?
 }
