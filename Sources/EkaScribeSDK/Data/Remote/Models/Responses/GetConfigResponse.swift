@@ -12,6 +12,7 @@ struct GetConfigResponse: Decodable {
         let myTemplates: [TemplateItemDTO]?
         var header: PrintSectionDTO? = nil
         var footer: PrintSectionDTO? = nil
+        var printCompact: Bool? = nil
 
         enum CodingKeys: String, CodingKey {
             case consultationModes = "consultation_modes"
@@ -22,6 +23,7 @@ struct GetConfigResponse: Decodable {
             case myTemplates = "my_templates"
             case header
             case footer
+            case printCompact = "print_compact"
         }
     }
 

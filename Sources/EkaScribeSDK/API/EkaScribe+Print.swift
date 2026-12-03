@@ -13,8 +13,9 @@ public extension EkaScribe {
         case .success(let response, _):
             let header = Self.letterheadSection(response.data?.header)
             let footer = Self.letterheadSection(response.data?.footer)
-            guard header != nil || footer != nil else { return .success(nil) }
-            return .success(ScribePrintLetterhead(header: header, footer: footer))
+            let compact = response.data?.printCompact ?? false
+            guard header != nil || footer != nil || compact else { return .success(nil) }
+            return .success(ScribePrintLetterhead(header: header, footer: footer, compact: compact))
         case .serverError(let statusCode, let message, let errorCode):
             return .failure(ScribeDocumentError(statusCode: statusCode, message: message, errorCode: errorCode))
         case .networkError(let error), .unknownError(let error):
