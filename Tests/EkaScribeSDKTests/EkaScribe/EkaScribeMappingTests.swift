@@ -103,7 +103,9 @@ final class EkaScribeMappingTests: XCTestCase {
             supportedOutputFormats: outputFormats,
             maxSelection: maxSelection,
             selectedPreferences: selected,
-            myTemplates: myTemplates
+            myTemplates: myTemplates,
+            header: nil,
+            footer: nil
         ))
     }
 

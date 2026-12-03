@@ -456,7 +456,7 @@ public final class EkaScribe: @unchecked Sendable {
         return transactionManager
     }
 
-    private func requireAPI() throws -> ScribeAPIServiceProtocol {
+    internal func requireAPI() throws -> ScribeAPIServiceProtocol {
         guard isInitialized, let apiService else {
             throw notInitializedError()
         }
