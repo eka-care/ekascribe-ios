@@ -74,9 +74,14 @@ public extension EkaScribe {
         }
     }
 
-    func saveDocumentContent(sessionId: String, documentId: String, markdown: String) async -> Result<Void, Error> {
+    func saveDocumentContent(
+        sessionId: String,
+        documentId: String,
+        markdown: String,
+        editorJSON: ScribeJSONValue? = nil
+    ) async -> Result<Void, Error> {
         let detail: ScribeDocumentDetail
-        switch await saveDocument(sessionId: sessionId, documentId: documentId) {
+        switch await saveDocument(sessionId: sessionId, documentId: documentId, editorJSON: editorJSON) {
         case .success(let value): detail = value
         case .failure(let error): return .failure(error)
         }

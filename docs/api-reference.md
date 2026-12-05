@@ -333,10 +333,10 @@ These mirror the web SDK's `sessions` and `documents` managers. All return `Resu
 | `getDocument(_:) -> ScribeDocumentDetail` | `GET /voice/api/v1/documents/{id}` | One document: metadata, `editorJSON` (TipTap) and `isPublished`. |
 | `downloadDocumentContent(_:isBase64Encoded:) -> String` | presigned URL | Downloads content without an auth header. Notes are base64 and decoded; pass `false` for transcripts. |
 | `saveDocument(sessionId:documentId:type:name:editorJSON:publish:)` | `POST /voice/api/v1/documents` | Creates a document, or updates the one `documentId` names. |
-| `saveDocumentContent(sessionId:documentId:markdown:)` | `POST /voice/api/v1/documents`, then `PUT` edit URL | Saves a document's text: gets its edit URL and uploads the markdown base64-encoded, as the web editor does. |
+| `saveDocumentContent(sessionId:documentId:markdown:editorJSON:)` | `POST /voice/api/v1/documents` (`?tiptap_json=true` with `tiptap_json` when `editorJSON` is given), then `PUT` edit URL | Saves a note as web does: its TipTap document, and its markdown base64-encoded. |
 | `suggestDoctors(name:specialization:) -> [ScribeDoctorSuggestion]` | `GET /voice/api/v1/doctors/suggest` | Doctors to refer to, by name, for coding referrals (`doctor_id`). |
 | `uploadPublishedPDF(sessionId:documentId:pdf:documentType:)` | `GET …/documents/{id}/vault-upload`, then `POST` the S3 form | Adds the published note's PDF to the patient's records, as the web does alongside publishing. |
-| `getPrintLetterhead() -> ScribePrintLetterhead?` | `GET /voice/api/v2/config/` (`data.header`, `data.footer`) | The print letterhead set in Scribe settings, in cm; `nil` when not set. |
+| `getPrintLetterhead() -> ScribePrintLetterhead?` | `GET /voice/api/v2/config/` (`data.header`, `data.footer`) | The print letterhead set in Scribe settings, in cm, and the doctor's `print_compact` setting (`compact`); `nil` when neither is set. |
 | `deleteDocument(_:)` | `DELETE /voice/api/v1/documents/{id}` | |
 | `publishDocument(sessionId:documentId:sections:documentType:)` | `POST /voice/api/v1/sessions/{sid}/documents/{did}/publish` | Publishes a structured note to the EMR. Body `{ sections, publish_document_type }`; at least one section is required. `order` is renumbered from the array order. |
 | `addSessionContext(_:context:)` | `PATCH /voice/api/v1/sessions/{id}/context` | Adds past sessions, documents, attachments or visits as context. |

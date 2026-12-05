@@ -40,7 +40,7 @@ final class ScribeNetworkClient: @unchecked Sendable {
 
         if let body = endpoint.body {
             dataRequest = session.request(
-                url,
+                Self.url(url, adding: endpoint.queryItems),
                 method: endpoint.method,
                 parameters: AnyEncodable(body),
                 encoder: JSONParameterEncoder.default,
@@ -119,5 +119,13 @@ final class ScribeNetworkClient: @unchecked Sendable {
             return (message, code)
         }
         return (nil, nil)
+    }
+
+    private static func url(_ base: String, adding queryItems: [String: String]) -> String {
+        guard !queryItems.isEmpty, var components = URLComponents(string: base) else { return base }
+        components.queryItems = (components.queryItems ?? []) + queryItems.sorted { $0.key < $1.key }.map {
+            URLQueryItem(name: $0.key, value: $0.value)
+        }
+        return components.string ?? base
     }
 }

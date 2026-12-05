@@ -15,9 +15,11 @@ public struct ScribePrintLetterhead: Sendable, Equatable {
 
     public let header: Section?
     public let footer: Section?
+    public let compact: Bool
 
-    public init(header: Section?, footer: Section?) {
+    public init(header: Section?, footer: Section?, compact: Bool = false) {
         self.header = header
         self.footer = footer
+        self.compact = compact
     }
 }
