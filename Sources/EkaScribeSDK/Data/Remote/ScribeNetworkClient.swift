@@ -106,6 +106,70 @@ final class ScribeNetworkClient: @unchecked Sendable {
         }
     }
 
+    func stream(
+        path: String,
+        queryItems: [String: String] = [:],
+        body: any Encodable,
+        headers: [String: String] = [:]
+    ) -> AsyncThrowingStream<Data, Error> {
+        var components = URLComponents(string: baseURL + path)
+        if !queryItems.isEmpty {
+            components?.queryItems = queryItems.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        guard let url = components?.url else {
+            return AsyncThrowingStream { $0.finish(throwing: URLError(.badURL)) }
+        }
+        var httpHeaders = HTTPHeaders()
+        for (key, value) in headers {
+            httpHeaders.add(name: key, value: value)
+        }
+        let request = session.streamRequest(
+            url,
+            method: .post,
+            parameters: AnyEncodable(body),
+            encoder: JSONParameterEncoder.default,
+            headers: httpHeaders
+        )
+        .validate()
+
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                var errorBody = Data()
+                for await chunk in request.streamTask().streamingData() {
+                    switch chunk.event {
+                    case .stream(let result):
+                        if case .success(let data) = result {
+                            if request.response.map({ (200..<300).contains($0.statusCode) }) == false {
+                                errorBody.append(data)
+                            } else {
+                                continuation.yield(data)
+                            }
+                        }
+                    case .complete(let completion):
+                        if let error = completion.error {
+                            let statusCode = completion.response?.statusCode ?? -1
+                            if statusCode > 0, !(200..<300).contains(statusCode) {
+                                let message = extractErrorInfo(data: errorBody).message
+                                    ?? HTTPURLResponse.localizedString(forStatusCode: statusCode)
+                                continuation.finish(throwing: ScribeDocumentError(statusCode: statusCode, message: message))
+                            } else {
+                                continuation.finish(throwing: error)
+                            }
+                        } else {
+                            continuation.finish()
+                        }
+                        return
+                    }
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+                request.cancel()
+            }
+        }
+    }
+
     private func extractErrorInfo(data: Data) -> (message: String?, errorCode: String?) {
         guard let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return (nil, nil)

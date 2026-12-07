@@ -89,50 +89,49 @@ final class EkaScribeMappingTests: XCTestCase {
 
     // MARK: - mapUserConfigs Tests
 
+    private func configData(
+        modes: [GetConfigResponse.ModeItem]? = nil,
+        languages: [GetConfigResponse.LanguageItem]? = nil,
+        outputFormats: [GetConfigResponse.TemplateItemDTO]? = nil,
+        maxSelection: GetConfigResponse.MaxSelectionConfig? = nil,
+        selected: GetConfigResponse.SelectedPreferencesDTO? = nil,
+        myTemplates: [GetConfigResponse.TemplateItemDTO]? = nil
+    ) -> GetConfigResponse {
+        GetConfigResponse(data: GetConfigResponse.ConfigData(
+            consultationModes: modes,
+            supportedLanguages: languages,
+            supportedOutputFormats: outputFormats,
+            maxSelection: maxSelection,
+            selectedPreferences: selected,
+            myTemplates: myTemplates,
+            header: nil,
+            footer: nil
+        ))
+    }
+
     func testMapUserConfigsNilData() {
         let response = GetConfigResponse(data: nil)
-        let result = EkaScribe.shared.mapUserConfigs(response)
-        XCTAssertNil(result)
+        XCTAssertNil(EkaScribe.shared.mapUserConfigs(response))
     }
 
     func testMapUserConfigsEmptyData() {
-        let data = GetConfigResponse.ConfigData(
-            consultationModes: nil,
-            supportedLanguages: nil,
-            outputTemplates: nil,
-            selectedUserPreferences: nil,
-            modelConfigs: nil
-        )
-        let response = GetConfigResponse(data: data)
-
-        let result = EkaScribe.shared.mapUserConfigs(response)
+        let result = EkaScribe.shared.mapUserConfigs(configData())
 
         XCTAssertNotNil(result)
         XCTAssertTrue(result!.consultationModes.modes.isEmpty)
         XCTAssertTrue(result!.supportedLanguages.languages.isEmpty)
         XCTAssertTrue(result!.outputTemplates.templates.isEmpty)
         XCTAssertTrue(result!.modelConfigs.modelTypes.isEmpty)
-        XCTAssertEqual(result!.consultationModes.maxSelection, 1)
     }
 
     func testMapUserConfigsConsultationModes() {
-        let modes = GetConfigResponse.SelectionConfig<GetConfigResponse.ModeItem>(
-            items: [
+        let result = EkaScribe.shared.mapUserConfigs(configData(
+            modes: [
                 GetConfigResponse.ModeItem(id: "m1", name: "Dictation", desc: "Record"),
                 GetConfigResponse.ModeItem(id: "m2", name: "Conversation", desc: "Talk")
             ],
-            maxSelection: 2
-        )
-        let data = GetConfigResponse.ConfigData(
-            consultationModes: modes,
-            supportedLanguages: nil,
-            outputTemplates: nil,
-            selectedUserPreferences: nil,
-            modelConfigs: nil
-        )
-        let response = GetConfigResponse(data: data)
-
-        let result = EkaScribe.shared.mapUserConfigs(response)
+            maxSelection: GetConfigResponse.MaxSelectionConfig(supportedLanguages: nil, supportedOutputFormats: nil, consultationModes: 2)
+        ))
 
         XCTAssertEqual(result?.consultationModes.modes.count, 2)
         XCTAssertEqual(result?.consultationModes.modes[0].id, "m1")
@@ -141,179 +140,97 @@ final class EkaScribeMappingTests: XCTestCase {
         XCTAssertEqual(result?.consultationModes.maxSelection, 2)
     }
 
-    func testMapUserConfigsFiltersNilIds() {
-        let modes = GetConfigResponse.SelectionConfig<GetConfigResponse.ModeItem>(
-            items: [
-                GetConfigResponse.ModeItem(id: nil, name: "No-ID", desc: nil),
-                GetConfigResponse.ModeItem(id: "valid", name: nil, desc: nil),
-                GetConfigResponse.ModeItem(id: "ok", name: "Valid", desc: "desc")
-            ],
-            maxSelection: 1
-        )
-        let data = GetConfigResponse.ConfigData(
-            consultationModes: modes,
-            supportedLanguages: nil,
-            outputTemplates: nil,
-            selectedUserPreferences: nil,
-            modelConfigs: nil
-        )
-        let response = GetConfigResponse(data: data)
-
-        let result = EkaScribe.shared.mapUserConfigs(response)
+    func testMapUserConfigsFiltersItemsWithoutIdOrName() {
+        let result = EkaScribe.shared.mapUserConfigs(configData(modes: [
+            GetConfigResponse.ModeItem(id: nil, name: "No-ID", desc: nil),
+            GetConfigResponse.ModeItem(id: "valid", name: nil, desc: nil),
+            GetConfigResponse.ModeItem(id: "ok", name: "Valid", desc: nil)
+        ]))
 
         XCTAssertEqual(result?.consultationModes.modes.count, 1)
         XCTAssertEqual(result?.consultationModes.modes[0].id, "ok")
+        XCTAssertEqual(result?.consultationModes.modes[0].desc, "")
     }
 
     func testMapUserConfigsSupportedLanguages() {
-        let langs = GetConfigResponse.SelectionConfig<GetConfigResponse.LanguageItem>(
-            items: [
+        let result = EkaScribe.shared.mapUserConfigs(configData(
+            languages: [
                 GetConfigResponse.LanguageItem(id: "en-IN", name: "English (India)"),
                 GetConfigResponse.LanguageItem(id: "hi-IN", name: "Hindi")
             ],
-            maxSelection: 3
-        )
-        let data = GetConfigResponse.ConfigData(
-            consultationModes: nil,
-            supportedLanguages: langs,
-            outputTemplates: nil,
-            selectedUserPreferences: nil,
-            modelConfigs: nil
-        )
-        let response = GetConfigResponse(data: data)
-
-        let result = EkaScribe.shared.mapUserConfigs(response)
+            maxSelection: GetConfigResponse.MaxSelectionConfig(supportedLanguages: 3, supportedOutputFormats: nil, consultationModes: nil)
+        ))
 
         XCTAssertEqual(result?.supportedLanguages.languages.count, 2)
         XCTAssertEqual(result?.supportedLanguages.languages[0].id, "en-IN")
         XCTAssertEqual(result?.supportedLanguages.maxSelection, 3)
     }
 
-    func testMapUserConfigsOutputTemplates() {
-        let templates = GetConfigResponse.SelectionConfig<GetConfigResponse.TemplateItemDTO>(
-            items: [GetConfigResponse.TemplateItemDTO(id: "t1", name: "SOAP Notes")],
-            maxSelection: 5
-        )
-        let data = GetConfigResponse.ConfigData(
-            consultationModes: nil,
-            supportedLanguages: nil,
-            outputTemplates: templates,
-            selectedUserPreferences: nil,
-            modelConfigs: nil
-        )
-        let response = GetConfigResponse(data: data)
+    func testMapUserConfigsOutputTemplatesMergeMyTemplatesWithoutDuplicates() {
+        let result = EkaScribe.shared.mapUserConfigs(configData(
+            outputFormats: [GetConfigResponse.TemplateItemDTO(id: "t1", name: "SOAP Notes")],
+            maxSelection: GetConfigResponse.MaxSelectionConfig(supportedLanguages: nil, supportedOutputFormats: 5, consultationModes: nil),
+            myTemplates: [
+                GetConfigResponse.TemplateItemDTO(id: "t1", name: "SOAP Notes"),
+                GetConfigResponse.TemplateItemDTO(id: "mine", name: "My Template")
+            ]
+        ))
 
-        let result = EkaScribe.shared.mapUserConfigs(response)
-
-        XCTAssertEqual(result?.outputTemplates.templates.count, 1)
-        XCTAssertEqual(result?.outputTemplates.templates[0].id, "t1")
+        XCTAssertEqual(result?.outputTemplates.templates.map(\.id), ["t1", "mine"])
         XCTAssertEqual(result?.outputTemplates.templates[0].name, "SOAP Notes")
         XCTAssertEqual(result?.outputTemplates.maxSelection, 5)
     }
 
-    func testMapUserConfigsModelTypes() {
-        let models = GetConfigResponse.SelectionConfig<GetConfigResponse.ModelItem>(
-            items: [GetConfigResponse.ModelItem(id: "pro", name: "Pro", desc: "Best quality")],
-            maxSelection: 1
-        )
-        let data = GetConfigResponse.ConfigData(
-            consultationModes: nil,
-            supportedLanguages: nil,
-            outputTemplates: nil,
-            selectedUserPreferences: nil,
-            modelConfigs: models
-        )
-        let response = GetConfigResponse(data: data)
+    func testMapUserConfigsModelConfigsAreNotInThePayload() {
+        let result = EkaScribe.shared.mapUserConfigs(configData())
 
-        let result = EkaScribe.shared.mapUserConfigs(response)
-
-        XCTAssertEqual(result?.modelConfigs.modelTypes.count, 1)
-        XCTAssertEqual(result?.modelConfigs.modelTypes[0].id, "pro")
-        XCTAssertEqual(result?.modelConfigs.modelTypes[0].desc, "Best quality")
+        XCTAssertTrue(result?.modelConfigs.modelTypes.isEmpty ?? false)
+        XCTAssertEqual(result?.modelConfigs.maxSelection, 1)
     }
 
     func testMapUserConfigsSelectedPreferences() {
-        let selected = GetConfigResponse.SelectedPreferencesDTO(
-            consultationMode: GetConfigResponse.ModeItem(id: "dict", name: "Dictation", desc: "Record mode"),
-            languages: [GetConfigResponse.LanguageItem(id: "en-IN", name: "English")],
-            outputTemplates: [GetConfigResponse.TemplateItemDTO(id: "soap", name: "SOAP")],
-            modelType: GetConfigResponse.ModelItem(id: "pro", name: "Pro", desc: "Best")
-        )
-        let data = GetConfigResponse.ConfigData(
-            consultationModes: nil,
-            supportedLanguages: nil,
-            outputTemplates: nil,
-            selectedUserPreferences: selected,
-            modelConfigs: nil
-        )
-        let response = GetConfigResponse(data: data)
-
-        let result = EkaScribe.shared.mapUserConfigs(response)
+        let result = EkaScribe.shared.mapUserConfigs(configData(
+            modes: [GetConfigResponse.ModeItem(id: "dict", name: "Dictation", desc: "Record mode")],
+            selected: GetConfigResponse.SelectedPreferencesDTO(
+                consultationMode: "dict",
+                languages: [GetConfigResponse.LanguageItem(id: "en-IN", name: "English")],
+                outputFormats: [GetConfigResponse.TemplateItemDTO(id: "soap", name: "SOAP")],
+                modelType: "pro"
+            )
+        ))
 
         XCTAssertEqual(result?.selectedUserPreferences.consultationMode?.id, "dict")
-        XCTAssertEqual(result?.selectedUserPreferences.languages.count, 1)
-        XCTAssertEqual(result?.selectedUserPreferences.languages[0].id, "en-IN")
-        XCTAssertEqual(result?.selectedUserPreferences.outputTemplates.count, 1)
-        XCTAssertEqual(result?.selectedUserPreferences.outputTemplates[0].id, "soap")
+        XCTAssertEqual(result?.selectedUserPreferences.consultationMode?.name, "Dictation")
+        XCTAssertEqual(result?.selectedUserPreferences.languages.map(\.id), ["en-IN"])
+        XCTAssertEqual(result?.selectedUserPreferences.outputTemplates.map(\.id), ["soap"])
         XCTAssertEqual(result?.selectedUserPreferences.modelType?.id, "pro")
     }
 
-    func testMapUserConfigsMaxSelectionDefaults() {
-        let data = GetConfigResponse.ConfigData(
-            consultationModes: GetConfigResponse.SelectionConfig<GetConfigResponse.ModeItem>(items: [], maxSelection: nil),
-            supportedLanguages: GetConfigResponse.SelectionConfig<GetConfigResponse.LanguageItem>(items: [], maxSelection: nil),
-            outputTemplates: GetConfigResponse.SelectionConfig<GetConfigResponse.TemplateItemDTO>(items: [], maxSelection: nil),
-            selectedUserPreferences: nil,
-            modelConfigs: GetConfigResponse.SelectionConfig<GetConfigResponse.ModelItem>(items: [], maxSelection: nil)
-        )
-        let response = GetConfigResponse(data: data)
+    func testMapUserConfigsSelectedModeMissingFromModesStillMaps() {
+        let result = EkaScribe.shared.mapUserConfigs(configData(
+            selected: GetConfigResponse.SelectedPreferencesDTO(consultationMode: "conversation", languages: nil, outputFormats: nil, modelType: nil)
+        ))
 
-        let result = EkaScribe.shared.mapUserConfigs(response)
+        XCTAssertEqual(result?.selectedUserPreferences.consultationMode?.id, "conversation")
+        XCTAssertEqual(result?.selectedUserPreferences.consultationMode?.name, "Conversation")
+    }
+
+    func testMapUserConfigsMaxSelectionDefaults() {
+        let result = EkaScribe.shared.mapUserConfigs(configData())
 
         XCTAssertEqual(result?.consultationModes.maxSelection, 1)
-        XCTAssertEqual(result?.supportedLanguages.maxSelection, 1)
+        XCTAssertEqual(result?.supportedLanguages.maxSelection, 2)
         XCTAssertEqual(result?.outputTemplates.maxSelection, 1)
         XCTAssertEqual(result?.modelConfigs.maxSelection, 1)
     }
 
     func testMapUserConfigsNilSelectedPreferences() {
-        let data = GetConfigResponse.ConfigData(
-            consultationModes: nil,
-            supportedLanguages: nil,
-            outputTemplates: nil,
-            selectedUserPreferences: nil,
-            modelConfigs: nil
-        )
-        let response = GetConfigResponse(data: data)
-
-        let result = EkaScribe.shared.mapUserConfigs(response)
+        let result = EkaScribe.shared.mapUserConfigs(configData())
 
         XCTAssertNil(result?.selectedUserPreferences.consultationMode)
         XCTAssertTrue(result?.selectedUserPreferences.languages.isEmpty ?? false)
         XCTAssertTrue(result?.selectedUserPreferences.outputTemplates.isEmpty ?? false)
         XCTAssertNil(result?.selectedUserPreferences.modelType)
-    }
-
-    func testMapUserConfigsPartialData() {
-        let modes = GetConfigResponse.SelectionConfig<GetConfigResponse.ModeItem>(
-            items: [GetConfigResponse.ModeItem(id: "m1", name: "Mode1", desc: nil)],
-            maxSelection: 1
-        )
-        let data = GetConfigResponse.ConfigData(
-            consultationModes: modes,
-            supportedLanguages: nil,
-            outputTemplates: nil,
-            selectedUserPreferences: nil,
-            modelConfigs: nil
-        )
-        let response = GetConfigResponse(data: data)
-
-        let result = EkaScribe.shared.mapUserConfigs(response)
-
-        XCTAssertNotNil(result)
-        XCTAssertEqual(result?.consultationModes.modes.count, 1)
-        XCTAssertTrue(result?.supportedLanguages.languages.isEmpty ?? false)
-        XCTAssertTrue(result?.outputTemplates.templates.isEmpty ?? false)
     }
 
     // MARK: - EkaScribe Singleton Uninitialized Tests

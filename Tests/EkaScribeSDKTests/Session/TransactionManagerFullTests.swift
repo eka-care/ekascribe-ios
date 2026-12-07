@@ -117,7 +117,19 @@ final class TransactionManagerFullTests: XCTestCase {
         let result = await sut.stopTransaction(sessionId: "s1")
 
         if case .success = result {
-            XCTAssertEqual(dataManager.sessions["s1"]?.uploadStage, TransactionStage.commit.rawValue)
+            XCTAssertEqual(dataManager.sessions["s1"]?.uploadStage, TransactionStage.analyzing.rawValue)
+        } else {
+            XCTFail("Expected success")
+        }
+    }
+
+    func testCommitAfterEndSkipsLegacyCommit() async {
+        saveSession("s1", stage: TransactionStage.analyzing.rawValue)
+
+        let result = await sut.commitTransaction(sessionId: "s1")
+
+        if case .success = result {
+            XCTAssertEqual(apiService.commitCallCount, 0)
         } else {
             XCTFail("Expected success")
         }
@@ -405,6 +417,14 @@ private final class SequentialMockAPI: ScribeAPIServiceProtocol {
     var results: [NetworkResult<ScribeResultResponse>] = []
     private var callIndex = 0
 
+    func createSession(_ request: CreateSessionRequest) async -> NetworkResult<CreateSessionResponse> {
+        .success(CreateSessionResponse(sessionId: request.sessionId, status: "created", uploadUrl: nil), statusCode: 200)
+    }
+
+    func endSession(_ sessionId: String, _ request: EndSessionRequest) async -> NetworkResult<EndSessionResponse> {
+        .success(EndSessionResponse(sessionId: sessionId, status: "processing", message: nil), statusCode: 200)
+    }
+
     func initTransaction(_ sessionId: String, _ request: InitTransactionRequest) async -> NetworkResult<InitTransactionResponse> {
         .success(InitTransactionResponse(bId: "bid", message: nil, status: nil, txnId: nil, error: nil), statusCode: 200)
     }
@@ -432,7 +452,7 @@ private final class SequentialMockAPI: ScribeAPIServiceProtocol {
     }
 
     func getTemplates() async -> NetworkResult<TemplatesResponse> {
-        .success(TemplatesResponse(data: nil), statusCode: 200)
+        .success(TemplatesResponse(items: nil), statusCode: 200)
     }
 
     func updateTemplates(_ request: UpdateTemplatesRequest) async -> NetworkResult<UpdateTemplateResponse> {
@@ -444,7 +464,7 @@ private final class SequentialMockAPI: ScribeAPIServiceProtocol {
     }
 
     func updateUserConfig(_ request: UpdateUserConfigRequest) async -> NetworkResult<UpdateUserConfigResponse> {
-        .success(UpdateUserConfigResponse(message: nil, status: nil, error: nil), statusCode: 200)
+        .success(UpdateUserConfigResponse(message: nil, status: nil, result: nil, error: nil), statusCode: 200)
     }
 
     func getHistory(count: Int?) async -> NetworkResult<HistoryResponse> {

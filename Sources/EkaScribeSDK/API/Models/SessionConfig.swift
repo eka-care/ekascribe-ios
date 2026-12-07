@@ -8,6 +8,7 @@ public struct SessionConfig: Sendable {
     public var patientDetails: PatientDetail?
     public var section: String?
     public var speciality: String?
+    public var additionalData: [String: String]?
 
     public init(
         languages: [String],
@@ -16,7 +17,8 @@ public struct SessionConfig: Sendable {
         outputTemplates: [OutputTemplate]? = nil,
         patientDetails: PatientDetail? = nil,
         section: String? = nil,
-        speciality: String? = nil
+        speciality: String? = nil,
+        additionalData: [String: String]? = nil
     ) {
         self.languages = languages
         self.mode = mode
@@ -25,5 +27,6 @@ public struct SessionConfig: Sendable {
         self.patientDetails = patientDetails
         self.section = section
         self.speciality = speciality
+        self.additionalData = additionalData
     }
 }

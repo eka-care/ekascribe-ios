@@ -7,6 +7,14 @@ final class ScribeAPIService: ScribeAPIServiceProtocol {
         self.networkClient = networkClient
     }
 
+    func createSession(_ request: CreateSessionRequest) async -> NetworkResult<CreateSessionResponse> {
+        await networkClient.execute(ScribeEndpoint.createSession(body: request))
+    }
+
+    func endSession(_ sessionId: String, _ request: EndSessionRequest) async -> NetworkResult<EndSessionResponse> {
+        await networkClient.execute(ScribeEndpoint.endSession(sessionId: sessionId, body: request))
+    }
+
     func initTransaction(_ sessionId: String, _ request: InitTransactionRequest) async -> NetworkResult<InitTransactionResponse> {
         await networkClient.execute(ScribeEndpoint.initTransaction(sessionId: sessionId, body: request))
     }

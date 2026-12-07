@@ -1,6 +1,8 @@
 import Foundation
 
 protocol ScribeAPIServiceProtocol {
+    func createSession(_ request: CreateSessionRequest) async -> NetworkResult<CreateSessionResponse>
+    func endSession(_ sessionId: String, _ request: EndSessionRequest) async -> NetworkResult<EndSessionResponse>
     func initTransaction(_ sessionId: String, _ request: InitTransactionRequest) async -> NetworkResult<InitTransactionResponse>
     func stopTransaction(_ sessionId: String, _ request: StopTransactionRequest) async -> NetworkResult<StopTransactionResponse>
     func commitTransaction(_ sessionId: String, _ request: StopTransactionRequest) async -> NetworkResult<StopTransactionResponse>

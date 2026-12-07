@@ -3,6 +3,8 @@ import Foundation
 
 /// All Scribe API endpoints, defined declaratively.
 enum ScribeEndpoint: RequestProvider {
+    case createSession(body: CreateSessionRequest)
+    case endSession(sessionId: String, body: EndSessionRequest)
     case initTransaction(sessionId: String, body: InitTransactionRequest)
     case stopTransaction(sessionId: String, body: StopTransactionRequest)
     case commitTransaction(sessionId: String, body: StopTransactionRequest)
@@ -17,6 +19,10 @@ enum ScribeEndpoint: RequestProvider {
 
     var path: String {
         switch self {
+        case .createSession:
+            return "/voice/v1/sessions?version=v2"
+        case .endSession(let sessionId, _):
+            return "/voice/v1/sessions/\(sessionId)/end"
         case .initTransaction(let sessionId, _):
             return "/voice/api/v2/transaction/init/\(sessionId)"
         case .stopTransaction(let sessionId, _):
@@ -40,7 +46,7 @@ enum ScribeEndpoint: RequestProvider {
 
     var method: HTTPMethod {
         switch self {
-        case .initTransaction, .stopTransaction, .commitTransaction, .convertTransactionResult:
+        case .createSession, .endSession, .initTransaction, .stopTransaction, .commitTransaction, .convertTransactionResult:
             return .post
         case .getTransactionResult, .getTemplates, .getUserConfig, .getHistory:
             return .get
@@ -53,6 +59,8 @@ enum ScribeEndpoint: RequestProvider {
 
     var body: (any Encodable)? {
         switch self {
+        case .createSession(let body): return body
+        case .endSession(_, let body): return body
         case .initTransaction(_, let body): return body
         case .stopTransaction(_, let body): return body
         case .commitTransaction(_, let body): return body

@@ -267,6 +267,35 @@ final class MockScribeAPIService: ScribeAPIServiceProtocol {
     var commitCallCount = 0
     var getResultCallCount = 0
 
+    func createSession(_ request: CreateSessionRequest) async -> NetworkResult<CreateSessionResponse> {
+        initCallCount += 1
+        switch initResult {
+        case .success(let response, let statusCode):
+            let uploadUrl: ScribeJSONValue? = response.bId.map { ["uploadData": ["fields": ["x-amz-meta-bid": .string($0)]]] }
+            return .success(CreateSessionResponse(sessionId: request.sessionId, status: "created", uploadUrl: uploadUrl), statusCode: statusCode)
+        case .serverError(let statusCode, let message, let errorCode):
+            return .serverError(statusCode: statusCode, message: message, errorCode: errorCode)
+        case .networkError(let error):
+            return .networkError(error)
+        case .unknownError(let error):
+            return .unknownError(error)
+        }
+    }
+
+    func endSession(_ sessionId: String, _ request: EndSessionRequest) async -> NetworkResult<EndSessionResponse> {
+        stopCallCount += 1
+        switch stopResult {
+        case .success(_, let statusCode):
+            return .success(EndSessionResponse(sessionId: sessionId, status: "processing", message: nil), statusCode: statusCode)
+        case .serverError(let statusCode, let message, let errorCode):
+            return .serverError(statusCode: statusCode, message: message, errorCode: errorCode)
+        case .networkError(let error):
+            return .networkError(error)
+        case .unknownError(let error):
+            return .unknownError(error)
+        }
+    }
+
     func initTransaction(_ sessionId: String, _ request: InitTransactionRequest) async -> NetworkResult<InitTransactionResponse> {
         initCallCount += 1
         return initResult
@@ -296,7 +325,7 @@ final class MockScribeAPIService: ScribeAPIServiceProtocol {
     }
 
     func getTemplates() async -> NetworkResult<TemplatesResponse> {
-        .success(TemplatesResponse(data: nil), statusCode: 200)
+        .success(TemplatesResponse(items: nil), statusCode: 200)
     }
 
     func updateTemplates(_ request: UpdateTemplatesRequest) async -> NetworkResult<UpdateTemplateResponse> {
@@ -308,7 +337,7 @@ final class MockScribeAPIService: ScribeAPIServiceProtocol {
     }
 
     func updateUserConfig(_ request: UpdateUserConfigRequest) async -> NetworkResult<UpdateUserConfigResponse> {
-        .success(UpdateUserConfigResponse(message: nil, status: nil, error: nil), statusCode: 200)
+        .success(UpdateUserConfigResponse(message: nil, status: nil, result: nil, error: nil), statusCode: 200)
     }
 
     func getHistory(count: Int?) async -> NetworkResult<HistoryResponse> {
