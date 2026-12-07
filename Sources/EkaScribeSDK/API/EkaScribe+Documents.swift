@@ -260,6 +260,13 @@ public extension EkaScribe {
         )
     }
 
+    internal static func agentSections(_ agentData: ScribeJSONValue?) -> [ScribeSection] {
+        guard let list = agentData?["sections"]?.arrayValue,
+              let data = try? JSONEncoder().encode(ScribeJSONValue.array(list)),
+              let decoded = try? JSONDecoder().decode([ScribeSection].self, from: data) else { return [] }
+        return decoded.sorted { $0.order < $1.order }
+    }
+
     internal static func mapDocument(_ dto: DocumentDTO, fallbackDocumentId: String) -> ScribeDocumentDetail {
         let editorJSON = [dto.tiptapJson, dto.tipTapData].compactMap { $0 }.first { !$0.isNull }
         return ScribeDocumentDetail(
@@ -271,6 +278,7 @@ public extension EkaScribe {
             status: ScribeDocumentStatus(rawValue: dto.status),
             presignedURL: dto.presignedUrl.flatMap(URL.init(string:)),
             editorJSON: editorJSON,
+            sections: agentSections(dto.agUiData),
             publishedAt: ScribeDateParsing.date(from: dto.publishedAt),
             contentUpdatedAt: ScribeDateParsing.date(from: dto.contentUpdatedAt)
         )

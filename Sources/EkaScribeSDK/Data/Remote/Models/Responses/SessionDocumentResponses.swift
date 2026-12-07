@@ -79,6 +79,7 @@ struct DocumentDTO: Decodable {
     let presignedUrl: String?
     let tiptapJson: ScribeJSONValue?
     let tipTapData: ScribeJSONValue?
+    let agUiData: ScribeJSONValue?
     let publishedAt: ScribeJSONValue?
     let contentUpdatedAt: ScribeJSONValue?
 
@@ -92,6 +93,7 @@ struct DocumentDTO: Decodable {
         case presignedUrl = "presigned_url"
         case tiptapJson = "tiptap_json"
         case tipTapData = "tip_tap_data"
+        case agUiData = "ag_ui_data"
         case publishedAt = "published_at"
         case contentUpdatedAt = "content_updated_at"
     }

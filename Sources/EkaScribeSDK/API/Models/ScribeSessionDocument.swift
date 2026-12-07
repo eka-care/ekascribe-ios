@@ -170,6 +170,7 @@ public struct ScribeDocumentDetail: Sendable {
     public let status: ScribeDocumentStatus
     public let presignedURL: URL?
     public let editorJSON: ScribeJSONValue?
+    public let sections: [ScribeSection]
     public let publishedAt: Date?
     public let contentUpdatedAt: Date?
 
@@ -182,6 +183,7 @@ public struct ScribeDocumentDetail: Sendable {
         status: ScribeDocumentStatus,
         presignedURL: URL?,
         editorJSON: ScribeJSONValue?,
+        sections: [ScribeSection] = [],
         publishedAt: Date?,
         contentUpdatedAt: Date?
     ) {
@@ -193,6 +195,7 @@ public struct ScribeDocumentDetail: Sendable {
         self.status = status
         self.presignedURL = presignedURL
         self.editorJSON = editorJSON
+        self.sections = sections
         self.publishedAt = publishedAt
         self.contentUpdatedAt = contentUpdatedAt
     }
