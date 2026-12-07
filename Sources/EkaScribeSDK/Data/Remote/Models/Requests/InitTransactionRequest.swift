@@ -10,6 +10,7 @@ struct InitTransactionRequest: Encodable {
     let transfer: String = "vaded"
     let modelType: String
     let patientDetails: PatientDetailsDTO?
+    let additionalData: [String: String]?
 
     enum CodingKeys: String, CodingKey {
         case inputLanguage = "input_language"
@@ -21,6 +22,7 @@ struct InitTransactionRequest: Encodable {
         case s3Url = "s3_url"
         case modelType = "model_type"
         case patientDetails = "patient_details"
+        case additionalData = "additional_data"
     }
 }
 

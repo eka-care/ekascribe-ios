@@ -53,7 +53,8 @@ final class TransactionManager: TransactionManaging {
                     patientId: $0.patientId,
                     visitId: $0.visitId
                 )
-            }
+            },
+            additionalData: sessionConfig.additionalData.flatMap { $0.isEmpty ? nil : $0 }
         )
 
         switch await apiService.initTransaction(sessionId, request) {
