@@ -34,32 +34,26 @@ final class TransactionManager: TransactionManaging {
     }
 
     func initTransaction(sessionId: String, sessionConfig: SessionConfig, folderName: String) async -> TransactionResult {
-        let s3Url = "s3://\(bucketName)/\(folderName)/\(sessionId)"
-        let request = InitTransactionRequest(
-            inputLanguage: sessionConfig.languages,
-            mode: sessionConfig.mode,
-            outputFormatTemplate: sessionConfig.outputTemplates?.map {
-                OutputFormatTemplateDTO(templateId: $0.templateId, type: $0.templateType, name: $0.templateName)
-            },
-            s3Url: s3Url,
-            section: sessionConfig.section,
-            speciality: sessionConfig.speciality,
-            modelType: sessionConfig.modelType,
+        let request = CreateSessionRequest(
+            sessionId: sessionId,
+            templates: sessionConfig.outputTemplates?.compactMap(\.templateId) ?? [],
+            model: sessionConfig.modelType,
+            languageHint: sessionConfig.languages,
+            sessionMode: sessionConfig.mode,
             patientDetails: sessionConfig.patientDetails.map {
-                PatientDetailsDTO(
-                    age: $0.age,
-                    biologicalSex: $0.biologicalSex,
+                CreateSessionPatientDTO(
+                    oid: $0.patientId,
                     name: $0.name,
-                    patientId: $0.patientId,
-                    visitId: $0.visitId
+                    age: $0.age.map(String.init),
+                    gender: $0.biologicalSex
                 )
             },
-            additionalData: sessionConfig.additionalData.flatMap { $0.isEmpty ? nil : $0 }
+            additionalData: Self.additionalData(for: sessionConfig)
         )
 
-        switch await apiService.initTransaction(sessionId, request) {
+        switch await apiService.createSession(request) {
         case .success(let response, _):
-            let bid = response.bId ?? ""
+            let bid = response.bid ?? ""
             try? await dataManager.updateStageAndBid(sessionId, TransactionStage.stop.rawValue, bid)
             return .success(folderName: folderName, bid: bid)
 
@@ -76,16 +70,13 @@ final class TransactionManager: TransactionManaging {
     }
 
     func stopTransaction(sessionId: String) async -> TransactionResult {
-        let chunks = try? await dataManager.getUploadedChunks(sessionId: sessionId)
-        let audioFiles = chunks?.map { $0.fileName } ?? []
-        let chunkInfo = chunks?.map {
-            [$0.fileName: ChunkDataDTO(startTime: Double($0.startTimeMs) / 1000.0, endTime: Double($0.endTimeMs) / 1000.0)]
-        } ?? []
+        let allChunks = (try? await dataManager.getAllChunks(sessionId: sessionId)) ?? []
+        let uploaded = allChunks.filter { $0.uploadState == UploadState.success.rawValue }.count
+        let request = EndSessionRequest(audioFilesSent: allChunks.count, audioFilesUploaded: uploaded)
 
-        let request = StopTransactionRequest(audioFiles: audioFiles, chunkInfo: chunkInfo)
-        switch await apiService.stopTransaction(sessionId, request) {
+        switch await apiService.endSession(sessionId, request) {
         case .success:
-            try? await dataManager.updateUploadStage(sessionId, TransactionStage.commit.rawValue)
+            try? await dataManager.updateUploadStage(sessionId, TransactionStage.analyzing.rawValue)
             return .success()
 
         case .serverError(_, let message, _):
@@ -100,6 +91,10 @@ final class TransactionManager: TransactionManaging {
     }
 
     func commitTransaction(sessionId: String) async -> TransactionResult {
+        if let session = try? await dataManager.getSession(sessionId),
+           session.uploadStage != TransactionStage.commit.rawValue {
+            return .success()
+        }
         let chunks = try? await dataManager.getUploadedChunks(sessionId: sessionId)
         let audioFiles = chunks?.map { $0.fileName } ?? []
         let request = StopTransactionRequest(audioFiles: audioFiles, chunkInfo: [])
@@ -118,6 +113,16 @@ final class TransactionManager: TransactionManaging {
         case .unknownError(let error):
             return .error(message: "Unknown error: \(error.localizedDescription)")
         }
+    }
+
+    private static func additionalData(for sessionConfig: SessionConfig) -> [String: String]? {
+        var data = sessionConfig.additionalData ?? [:]
+        if let visitId = sessionConfig.patientDetails?.visitId, !visitId.isEmpty, data["visit_id"] == nil {
+            data["visit_id"] = visitId
+        }
+        if let section = sessionConfig.section, !section.isEmpty { data["section"] = section }
+        if let speciality = sessionConfig.speciality, !speciality.isEmpty { data["speciality"] = speciality }
+        return data.isEmpty ? nil : data
     }
 
     func pollResult(sessionId: String, templateId: String? = nil) async -> TransactionPollResult {

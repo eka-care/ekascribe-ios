@@ -117,7 +117,19 @@ final class TransactionManagerFullTests: XCTestCase {
         let result = await sut.stopTransaction(sessionId: "s1")
 
         if case .success = result {
-            XCTAssertEqual(dataManager.sessions["s1"]?.uploadStage, TransactionStage.commit.rawValue)
+            XCTAssertEqual(dataManager.sessions["s1"]?.uploadStage, TransactionStage.analyzing.rawValue)
+        } else {
+            XCTFail("Expected success")
+        }
+    }
+
+    func testCommitAfterEndSkipsLegacyCommit() async {
+        saveSession("s1", stage: TransactionStage.analyzing.rawValue)
+
+        let result = await sut.commitTransaction(sessionId: "s1")
+
+        if case .success = result {
+            XCTAssertEqual(apiService.commitCallCount, 0)
         } else {
             XCTFail("Expected success")
         }
@@ -404,6 +416,14 @@ final class TransactionManagerFullTests: XCTestCase {
 private final class SequentialMockAPI: ScribeAPIServiceProtocol {
     var results: [NetworkResult<ScribeResultResponse>] = []
     private var callIndex = 0
+
+    func createSession(_ request: CreateSessionRequest) async -> NetworkResult<CreateSessionResponse> {
+        .success(CreateSessionResponse(sessionId: request.sessionId, status: "created", uploadUrl: nil), statusCode: 200)
+    }
+
+    func endSession(_ sessionId: String, _ request: EndSessionRequest) async -> NetworkResult<EndSessionResponse> {
+        .success(EndSessionResponse(sessionId: sessionId, status: "processing", message: nil), statusCode: 200)
+    }
 
     func initTransaction(_ sessionId: String, _ request: InitTransactionRequest) async -> NetworkResult<InitTransactionResponse> {
         .success(InitTransactionResponse(bId: "bid", message: nil, status: nil, txnId: nil, error: nil), statusCode: 200)
