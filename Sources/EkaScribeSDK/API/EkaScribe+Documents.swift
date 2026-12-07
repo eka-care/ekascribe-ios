@@ -114,34 +114,79 @@ public extension EkaScribe {
         return await perform({ await $0.publishDocument(sessionId: sessionId, documentId: documentId, request) }) { _ in () }
     }
 
+    func getPublishUploadForm(
+        sessionId: String,
+        documentId: String,
+        documentType: ScribePublishDocumentType? = .prescription
+    ) async -> Result<ScribePublishUploadForm, Error> {
+        var lastError: Error = ScribeDocumentError(statusCode: -1, message: "The records upload form is missing")
+        for attempt in 0..<2 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: 800_000_000) }
+            let result = await perform({
+                await $0.getVaultUploadForm(sessionId: sessionId, documentId: documentId, documentType: documentType?.rawValue)
+            }) { response -> ScribePublishUploadForm in
+                guard let upload = response.data?.upload, let url = URL(string: upload.url) else {
+                    throw ScribeDocumentError(statusCode: -1, message: "The records upload form is missing")
+                }
+                return ScribePublishUploadForm(url: url, fields: upload.fields, documentType: documentType)
+            }
+            switch result {
+            case .success:
+                return result
+            case .failure(let error):
+                lastError = error
+                guard Self.isRetryable(error) else { return result }
+            }
+        }
+        return .failure(lastError)
+    }
+
     func uploadPublishedPDF(
         sessionId: String,
         documentId: String,
         pdf: Data,
-        documentType: ScribePublishDocumentType? = .prescription
+        documentType: ScribePublishDocumentType? = .prescription,
+        form preparedForm: ScribePublishUploadForm? = nil
     ) async -> Result<Void, Error> {
+        let service: ScribeDocumentServiceProtocol
         do {
-            let service = try requireDocumentService()
-            let form: VaultUploadResponse.VaultUploadForm
-            switch await service.getVaultUploadForm(sessionId: sessionId, documentId: documentId, documentType: documentType?.rawValue) {
-            case .success(let response, _):
-                guard let upload = response.data?.upload else {
-                    return .failure(ScribeDocumentError(statusCode: -1, message: "The records upload form is missing"))
-                }
-                form = upload
-            case .serverError(let statusCode, let message, let errorCode):
-                return .failure(ScribeDocumentError(statusCode: statusCode, message: message, errorCode: errorCode))
-            case .networkError(let error), .unknownError(let error):
-                return .failure(error)
-            }
-            guard let url = URL(string: form.url) else {
-                return .failure(ScribeDocumentError(statusCode: -1, message: "The records upload URL is invalid"))
-            }
-            try await service.postForm(url: url, fields: form.fields, file: pdf, fileName: "document.pdf", mimeType: "application/pdf")
-            return .success(())
+            service = try requireDocumentService()
         } catch {
             return .failure(error)
         }
+        var form: ScribePublishUploadForm
+        if let preparedForm, preparedForm.documentType == documentType {
+            form = preparedForm
+        } else {
+            switch await getPublishUploadForm(sessionId: sessionId, documentId: documentId, documentType: documentType) {
+            case .success(let fresh): form = fresh
+            case .failure(let error): return .failure(error)
+            }
+        }
+        do {
+            try await service.postForm(url: form.url, fields: form.fields, file: pdf, fileName: "document.pdf", mimeType: "application/pdf")
+            return .success(())
+        } catch let error as ScribeDocumentError where error.statusCode == 403 {
+            switch await getPublishUploadForm(sessionId: sessionId, documentId: documentId, documentType: documentType) {
+            case .success(let fresh): form = fresh
+            case .failure(let refetchError): return .failure(refetchError)
+            }
+            do {
+                try await service.postForm(url: form.url, fields: form.fields, file: pdf, fileName: "document.pdf", mimeType: "application/pdf")
+                return .success(())
+            } catch {
+                return .failure(error)
+            }
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private static func isRetryable(_ error: Error) -> Bool {
+        if let error = error as? ScribeDocumentError {
+            return error.statusCode >= 500
+        }
+        return true
     }
 
     // MARK: - Helpers
@@ -244,4 +289,10 @@ public struct ScribeDocumentError: LocalizedError, Sendable {
         self.message = message
         self.errorCode = errorCode
     }
+}
+
+public struct ScribePublishUploadForm: Sendable {
+    public let url: URL
+    public let fields: [String: String]
+    public let documentType: ScribePublishDocumentType?
 }

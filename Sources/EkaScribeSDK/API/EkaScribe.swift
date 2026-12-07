@@ -462,6 +462,13 @@ public final class EkaScribe: @unchecked Sendable {
         return apiService
     }
 
+    func requireNetworkClient() throws -> ScribeNetworkClient {
+        guard isInitialized, let networkClient else {
+            throw notInitializedError()
+        }
+        return networkClient
+    }
+
     func requireDocumentService() throws -> ScribeDocumentServiceProtocol {
         guard isInitialized, let documentService else {
             throw notInitializedError()

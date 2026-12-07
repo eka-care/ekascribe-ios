@@ -64,7 +64,7 @@ final class ScribeDocumentService: ScribeDocumentServiceProtocol, @unchecked Sen
         let (data, response) = try await urlSession.upload(for: request, from: body)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             let detail = String(data: data.prefix(500), encoding: .utf8) ?? ""
-            throw ScribeException(code: .unknown, message: "Upload failed with status \(http.statusCode) \(detail)")
+            throw ScribeDocumentError(statusCode: http.statusCode, message: "Upload failed with status \(http.statusCode) \(detail)")
         }
     }
 
