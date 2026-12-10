@@ -13,5 +13,5 @@ protocol ScribeAPIServiceProtocol {
     func updateTemplates(_ request: UpdateTemplatesRequest) async -> NetworkResult<UpdateTemplateResponse>
     func getUserConfig() async -> NetworkResult<GetConfigResponse>
     func updateUserConfig(_ request: UpdateUserConfigRequest) async -> NetworkResult<UpdateUserConfigResponse>
-    func getHistory(count: Int?) async -> NetworkResult<HistoryResponse>
+    func getHistory(count: Int?, oid: String?) async -> NetworkResult<HistoryResponse>
 }

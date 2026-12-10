@@ -467,7 +467,7 @@ private final class SequentialMockAPI: ScribeAPIServiceProtocol {
         .success(UpdateUserConfigResponse(message: nil, status: nil, result: nil, error: nil), statusCode: 200)
     }
 
-    func getHistory(count: Int?) async -> NetworkResult<HistoryResponse> {
+    func getHistory(count: Int?, oid: String?) async -> NetworkResult<HistoryResponse> {
         .success(HistoryResponse(data: nil), statusCode: 200)
     }
 }

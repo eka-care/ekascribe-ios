@@ -7,6 +7,9 @@ protocol ScribeDocumentServiceProtocol: Sendable {
     func deleteDocument(_ documentId: String) async -> NetworkResult<EmptyResponse>
     func publishDocument(sessionId: String, documentId: String, _ request: PublishDocumentRequest) async -> NetworkResult<EmptyResponse>
     func addSessionContext(_ sessionId: String, _ request: SessionContextRequest) async -> NetworkResult<EmptyResponse>
+    func removeSessionContext(_ sessionId: String, _ request: SessionContextRequest) async -> NetworkResult<EmptyResponse>
+    func updateSessionPatient(_ sessionId: String, _ request: UpdateSessionPatientRequest) async -> NetworkResult<EmptyResponse>
+    func patchSessionAdditionalData(_ sessionId: String, _ request: UpdateSessionAdditionalDataRequest) async -> NetworkResult<EmptyResponse>
     func deleteSession(_ sessionId: String) async -> NetworkResult<EmptyResponse>
     func suggestDoctors(name: String, specialization: String?) async -> NetworkResult<DoctorSuggestionsResponse>
     func getVaultUploadForm(sessionId: String, documentId: String, documentType: String?) async -> NetworkResult<VaultUploadResponse>

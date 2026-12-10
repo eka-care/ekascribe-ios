@@ -15,7 +15,7 @@ enum ScribeEndpoint: RequestProvider {
     case updateTemplates(body: UpdateTemplatesRequest)
     case getUserConfig
     case updateUserConfig(body: UpdateUserConfigRequest)
-    case getHistory(count: Int?)
+    case getHistory(count: Int?, oid: String?)
 
     var path: String {
         switch self {
@@ -78,9 +78,11 @@ enum ScribeEndpoint: RequestProvider {
         case .getTransactionResult(_, let templateId):
             guard let templateId else { return [:] }
             return ["template_id": templateId]
-        case .getHistory(let count):
-            guard let count else { return [:] }
-            return ["count": String(count)]
+        case .getHistory(let count, let oid):
+            var items: [String: String] = [:]
+            if let count { items["count"] = String(count) }
+            if let oid, !oid.isEmpty { items["oid"] = oid }
+            return items
         default:
             return [:]
         }

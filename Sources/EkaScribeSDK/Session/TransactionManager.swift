@@ -39,6 +39,7 @@ final class TransactionManager: TransactionManaging {
             templates: sessionConfig.outputTemplates?.compactMap(\.templateId) ?? [],
             model: sessionConfig.modelType,
             languageHint: sessionConfig.languages,
+            transcriptLanguage: sessionConfig.transcriptLanguage,
             sessionMode: sessionConfig.mode,
             patientDetails: sessionConfig.patientDetails.map {
                 CreateSessionPatientDTO(
@@ -115,7 +116,7 @@ final class TransactionManager: TransactionManaging {
         }
     }
 
-    private static func additionalData(for sessionConfig: SessionConfig) -> [String: String]? {
+    static func additionalData(for sessionConfig: SessionConfig) -> [String: String]? {
         var data = sessionConfig.additionalData ?? [:]
         if let visitId = sessionConfig.patientDetails?.visitId, !visitId.isEmpty, data["visit_id"] == nil {
             data["visit_id"] = visitId

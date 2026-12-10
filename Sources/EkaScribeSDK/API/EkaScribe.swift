@@ -157,6 +157,65 @@ public final class EkaScribe: @unchecked Sendable {
         sessionManager?.currentState == .recording
     }
 
+    public var recordedDurationMs: Int {
+        sessionManager?.recordedDurationMs ?? 0
+    }
+
+    public func confirmStillRecording() {
+        sessionManager?.confirmStillRecording()
+    }
+
+    public func getUnfinishedSessions(within interval: TimeInterval = 24 * 60 * 60) async -> [ScribeUnfinishedSession] {
+        guard let dataManager = try? requireDM(), let records = try? await dataManager.getAllSessions() else { return [] }
+        let activeId = sessionManager?.activeId
+        let cutoff = Int((Date().timeIntervalSince1970 - interval) * 1000)
+        let unfinishedStates: Set<String> = [SessionState.recording.rawValue, SessionState.paused.rawValue, SessionState.stopping.rawValue]
+        var result: [ScribeUnfinishedSession] = []
+        for record in records where record.sessionId != activeId
+            && record.createdAt >= cutoff
+            && unfinishedStates.contains(record.state)
+            && record.uploadStage == TransactionStage.stop.rawValue {
+            let chunks = (try? await dataManager.getAllChunks(sessionId: record.sessionId)) ?? []
+            guard !chunks.isEmpty else { continue }
+            let patient = SessionPatientMetadata.decode(record.sessionMetadata)
+            result.append(ScribeUnfinishedSession(
+                sessionId: record.sessionId,
+                createdAt: Date(timeIntervalSince1970: TimeInterval(record.createdAt) / 1000),
+                recordedMs: chunks.reduce(0) { $0 + $1.durationMs },
+                patientName: patient?.name,
+                patientId: patient?.patientId,
+                visitId: patient?.visitId
+            ))
+        }
+        return result.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    public func recoverSession(_ sessionId: String) async -> Result<SessionResult, Error> {
+        do {
+            let dataManager = try requireDM()
+            let transactionManager = try requireTxnManager()
+            try? await dataManager.updateSessionState(sessionId, SessionState.processing.rawValue)
+            let progress = await transactionManager.checkAndProgress(sessionId: sessionId, force: true)
+            if case .error(let message, let code) = progress {
+                try? await dataManager.updateSessionState(sessionId, SessionState.error.rawValue)
+                return .failure(ScribeException(code: code ?? .unknown, message: message))
+            }
+            return await getSessionOutput(sessionId)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    public func discardUnfinishedSession(_ sessionId: String) async {
+        guard let dataManager = try? requireDM() else { return }
+        try? await dataManager.updateUploadStage(sessionId, TransactionStage.cancelled.rawValue)
+        try? await dataManager.updateSessionState(sessionId, SessionState.idle.rawValue)
+        for chunk in (try? await dataManager.getAllChunks(sessionId: sessionId)) ?? [] {
+            try? FileManager.default.removeItem(atPath: chunk.filePath)
+        }
+        _ = await deleteSession(sessionId)
+    }
+
     public func getSessionState() throws -> AnyPublisher<SessionState, Never> {
         let manager = try requireInitialized()
         return manager.stateFlow
@@ -378,9 +437,9 @@ public final class EkaScribe: @unchecked Sendable {
         }
     }
 
-    public func getHistory(count: Int? = nil) async throws -> [ScribeHistoryItem] {
+    public func getHistory(count: Int? = nil, oid: String? = nil) async throws -> [ScribeHistoryItem] {
         let apiService = try requireAPI()
-        switch await apiService.getHistory(count: count) {
+        switch await apiService.getHistory(count: count, oid: oid) {
         case .success(let response, _):
             return response.data?.map { item in
                 ScribeHistoryItem(
@@ -406,8 +465,11 @@ public final class EkaScribe: @unchecked Sendable {
                 )
             } ?? []
 
-        case .serverError, .networkError, .unknownError:
-            return []
+        case .serverError(_, let message, _):
+            throw ScribeException(code: .unknown, message: message)
+
+        case .networkError(let error), .unknownError(let error):
+            throw error
         }
     }
 
@@ -439,6 +501,10 @@ public final class EkaScribe: @unchecked Sendable {
             throw notInitializedError()
         }
         return manager
+    }
+
+    func requireDataManager() throws -> DataManager {
+        try requireDM()
     }
 
     private func requireDM() throws -> DataManager {

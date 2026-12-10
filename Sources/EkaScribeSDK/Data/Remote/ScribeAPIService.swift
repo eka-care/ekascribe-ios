@@ -55,7 +55,7 @@ final class ScribeAPIService: ScribeAPIServiceProtocol {
         await networkClient.execute(ScribeEndpoint.updateUserConfig(body: request))
     }
 
-    func getHistory(count: Int?) async -> NetworkResult<HistoryResponse> {
-        await networkClient.execute(ScribeEndpoint.getHistory(count: count))
+    func getHistory(count: Int?, oid: String?) async -> NetworkResult<HistoryResponse> {
+        await networkClient.execute(ScribeEndpoint.getHistory(count: count, oid: oid))
     }
 }

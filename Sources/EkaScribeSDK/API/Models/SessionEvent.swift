@@ -76,4 +76,5 @@ public enum SessionEventName: String, Sendable {
     case sessionCancelled
     case micSelected
     case micRouteChanged
+    case recordingAlert
 }

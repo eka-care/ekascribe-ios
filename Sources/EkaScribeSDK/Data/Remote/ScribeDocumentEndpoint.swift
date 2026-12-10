@@ -8,6 +8,9 @@ enum ScribeDocumentEndpoint: RequestProvider {
     case deleteDocument(documentId: String)
     case publishDocument(sessionId: String, documentId: String, body: PublishDocumentRequest)
     case addSessionContext(sessionId: String, body: SessionContextRequest)
+    case removeSessionContext(sessionId: String, body: SessionContextRequest)
+    case updateSessionPatient(sessionId: String, body: UpdateSessionPatientRequest)
+    case patchSessionAdditionalData(sessionId: String, body: UpdateSessionAdditionalDataRequest)
     case deleteSession(sessionId: String)
     case suggestDoctors(name: String, specialization: String?)
     case vaultUpload(sessionId: String, documentId: String, documentType: String?)
@@ -22,8 +25,10 @@ enum ScribeDocumentEndpoint: RequestProvider {
             return "/voice/api/v1/documents"
         case .publishDocument(let sessionId, let documentId, _):
             return "/voice/api/v1/sessions/\(sessionId)/documents/\(documentId)/publish"
-        case .addSessionContext(let sessionId, _):
+        case .addSessionContext(let sessionId, _), .removeSessionContext(let sessionId, _):
             return "/voice/api/v1/sessions/\(sessionId)/context"
+        case .updateSessionPatient(let sessionId, _), .patchSessionAdditionalData(let sessionId, _):
+            return "/voice/v1/sessions/\(sessionId)"
         case .deleteSession(let sessionId):
             return "/voice/api/v2/transaction/\(sessionId)"
         case .suggestDoctors:
@@ -39,8 +44,10 @@ enum ScribeDocumentEndpoint: RequestProvider {
             return .get
         case .saveDocument, .publishDocument:
             return .post
-        case .addSessionContext:
+        case .addSessionContext, .updateSessionPatient, .patchSessionAdditionalData:
             return .patch
+        case .removeSessionContext:
+            return .delete
         case .deleteDocument, .deleteSession:
             return .delete
         }
@@ -50,7 +57,9 @@ enum ScribeDocumentEndpoint: RequestProvider {
         switch self {
         case .saveDocument(let body): return body
         case .publishDocument(_, _, let body): return body
-        case .addSessionContext(_, let body): return body
+        case .addSessionContext(_, let body), .removeSessionContext(_, let body): return body
+        case .updateSessionPatient(_, let body): return body
+        case .patchSessionAdditionalData(_, let body): return body
         case .getSessionDetails, .getDocument, .deleteDocument, .deleteSession, .suggestDoctors, .vaultUpload: return nil
         }
     }

@@ -5,6 +5,7 @@ struct CreateSessionRequest: Encodable {
     let templates: [String]
     let model: String
     let languageHint: [String]
+    let transcriptLanguage: String
     let uploadType: String = "chunked"
     let communicationProtocol: String = "http"
     let sessionMode: String
@@ -16,6 +17,7 @@ struct CreateSessionRequest: Encodable {
         case templates
         case model
         case languageHint = "language_hint"
+        case transcriptLanguage = "transcript_language"
         case uploadType = "upload_type"
         case communicationProtocol = "communication_protocol"
         case sessionMode = "session_mode"
