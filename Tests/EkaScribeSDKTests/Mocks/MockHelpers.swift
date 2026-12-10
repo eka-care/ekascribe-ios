@@ -340,7 +340,7 @@ final class MockScribeAPIService: ScribeAPIServiceProtocol {
         .success(UpdateUserConfigResponse(message: nil, status: nil, result: nil, error: nil), statusCode: 200)
     }
 
-    func getHistory(count: Int?) async -> NetworkResult<HistoryResponse> {
+    func getHistory(count: Int?, oid: String?) async -> NetworkResult<HistoryResponse> {
         .success(HistoryResponse(data: nil), statusCode: 200)
     }
 }
@@ -468,6 +468,11 @@ final class MockEkaScribeDelegate: EkaScribeDelegate {
     var didFailSessionError: ScribeError?
     var didChangeAudioFocusValue: Bool?
     var emittedEvents: [SessionEvent] = []
+    var raisedAlerts: [ScribeRecordingAlert] = []
+
+    func scribe(_ scribe: EkaScribe, didRaiseAlert alert: ScribeRecordingAlert, sessionId: String) {
+        raisedAlerts.append(alert)
+    }
 
     func scribe(_ scribe: EkaScribe, didStartSession sessionId: String) {
         didStartSessionId = sessionId

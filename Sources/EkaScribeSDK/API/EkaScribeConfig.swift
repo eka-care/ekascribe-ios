@@ -9,6 +9,10 @@ public struct EkaScribeConfig {
     public let fullAudioOutput: Bool
     public let clientInfo: ScribeClientInfo
     public let tokenStorage: any EkaScribeTokenStorage
+    public let stillRecordingPromptSec: Int
+    public let stillRecordingAnswerSec: Int
+    public let maxRecordingSec: Int
+    public let lowBatteryLevel: Float
 
     var baseURL: String { environment.baseURL }
     var credentialsURL: String { environment.credentialsURL }
@@ -31,8 +35,16 @@ public struct EkaScribeConfig {
         frameSize: FrameSize = .samples512,
         enableAnalyser: Bool = true,
         debugMode: Bool = false,
-        fullAudioOutput: Bool = false
+        fullAudioOutput: Bool = false,
+        stillRecordingPromptSec: Int = 3600,
+        stillRecordingAnswerSec: Int = 300,
+        maxRecordingSec: Int = 7200,
+        lowBatteryLevel: Float = 0.1
     ) {
+        self.stillRecordingPromptSec = stillRecordingPromptSec
+        self.stillRecordingAnswerSec = stillRecordingAnswerSec
+        self.maxRecordingSec = maxRecordingSec
+        self.lowBatteryLevel = lowBatteryLevel
         self.environment = environment
         self.clientInfo = clientInfo
         self.tokenStorage = tokenStorage

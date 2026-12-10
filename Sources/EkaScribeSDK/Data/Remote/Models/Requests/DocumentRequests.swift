@@ -47,3 +47,30 @@ struct PublishDocumentRequest: Encodable {
 struct SessionContextRequest: Encodable {
     let context: ScribeJSONValue
 }
+
+struct UpdateSessionAdditionalDataRequest: Encodable {
+    let additionalData: ScribeJSONValue
+
+    enum CodingKeys: String, CodingKey {
+        case additionalData = "additional_data"
+    }
+}
+
+struct UpdateSessionPatientRequest: Encodable {
+    let patientDetails: CreateSessionPatientDTO?
+
+    enum CodingKeys: String, CodingKey {
+        case patientDetails = "patient_details"
+    }
+
+    private struct Empty: Encodable {}
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if let patientDetails {
+            try container.encode(patientDetails, forKey: .patientDetails)
+        } else {
+            try container.encode(Empty(), forKey: .patientDetails)
+        }
+    }
+}

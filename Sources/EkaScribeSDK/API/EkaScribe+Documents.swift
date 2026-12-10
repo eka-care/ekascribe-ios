@@ -21,6 +21,20 @@ public extension EkaScribe {
         await perform({ await $0.addSessionContext(sessionId, SessionContextRequest(context: context)) }) { _ in () }
     }
 
+    func removeSessionContext(_ sessionId: String, context: ScribeJSONValue) async -> Result<Void, Error> {
+        await perform({ await $0.removeSessionContext(sessionId, SessionContextRequest(context: context)) }) { _ in () }
+    }
+
+    func updateSessionPatient(_ sessionId: String, patient: PatientDetail?) async -> Result<Void, Error> {
+        let dto = patient.map {
+            CreateSessionPatientDTO(oid: $0.patientId, name: $0.name, age: $0.age.map(String.init), gender: $0.biologicalSex)
+        }
+        if let dataManager = try? requireDataManager(), let metadata = SessionPatientMetadata(patient).encoded {
+            try? await dataManager.updateSessionMetadata(sessionId, metadata)
+        }
+        return await perform({ await $0.updateSessionPatient(sessionId, UpdateSessionPatientRequest(patientDetails: dto)) }) { _ in () }
+    }
+
     // MARK: - Documents
 
     func getDocument(_ documentId: String) async -> Result<ScribeDocumentDetail, Error> {
@@ -83,13 +97,24 @@ public extension EkaScribe {
         guard let url = detail.presignedURL else {
             return .failure(ScribeDocumentError(statusCode: -1, message: "Document \(documentId) has no edit URL"))
         }
+        let body = Data(markdown.utf8).base64EncodedData()
         do {
             let service = try requireDocumentService()
-            try await service.upload(Data(markdown.utf8).base64EncodedData(), to: url)
+            do {
+                try await service.upload(body, to: url)
+            } catch {
+                guard case .success(let fresh) = await saveDocument(sessionId: sessionId, documentId: documentId),
+                      let freshURL = fresh.presignedURL else { throw error }
+                try await service.upload(body, to: freshURL)
+            }
             return .success(())
         } catch {
             return .failure(error)
         }
+    }
+
+    func patchSessionAdditionalData(_ sessionId: String, additionalData: ScribeJSONValue) async -> Result<Void, Error> {
+        await perform({ await $0.patchSessionAdditionalData(sessionId, UpdateSessionAdditionalDataRequest(additionalData: additionalData)) }) { _ in () }
     }
 
     func deleteDocument(_ documentId: String) async -> Result<Void, Error> {

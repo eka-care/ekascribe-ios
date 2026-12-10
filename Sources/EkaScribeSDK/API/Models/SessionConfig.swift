@@ -9,6 +9,7 @@ public struct SessionConfig: Sendable {
     public var section: String?
     public var speciality: String?
     public var additionalData: [String: String]?
+    public var transcriptLanguage: String
 
     public init(
         languages: [String],
@@ -18,8 +19,10 @@ public struct SessionConfig: Sendable {
         patientDetails: PatientDetail? = nil,
         section: String? = nil,
         speciality: String? = nil,
-        additionalData: [String: String]? = nil
+        additionalData: [String: String]? = nil,
+        transcriptLanguage: String = "en-IN"
     ) {
+        self.transcriptLanguage = transcriptLanguage
         self.languages = languages
         self.mode = mode
         self.modelType = modelType

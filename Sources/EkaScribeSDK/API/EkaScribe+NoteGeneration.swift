@@ -54,6 +54,9 @@ public extension EkaScribe {
         guard finished else {
             return .failure(ScribeDocumentError(statusCode: -1, message: "The note stopped generating before it finished"))
         }
+        if let requested = documentId, let received = state.documentId, !received.isEmpty, received != requested {
+            return .failure(ScribeDocumentError(statusCode: -1, message: "Generated document did not match the requested document."))
+        }
         return .success(ScribeGeneratedNote(documentId: state.documentId ?? documentId, sections: state.sections))
     }
 }

@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import UIKit
 
 final class SessionManager: @unchecked Sendable {
     private let config: EkaScribeConfig
@@ -29,6 +30,18 @@ final class SessionManager: @unchecked Sendable {
     private var flowCancellables: Set<AnyCancellable> = []
     private(set) var lastFullAudioPath: String?
     private let micPermissionChecker: MicPermissionChecker
+    private var accumulatedMs: Int = 0
+    private var segmentStartMs: Int?
+    private var monitorTask: Task<Void, Never>?
+    private var nextPromptMs: Int = 0
+    private var awaitingAnswerSinceMs: Int?
+    private var lowBatteryRaised = false
+
+    var activeId: String? { activeSessionId }
+
+    var recordedDurationMs: Int {
+        accumulatedMs + (segmentStartMs.map { timeProvider.nowMillis() - $0 } ?? 0)
+    }
 
     init(
         config: EkaScribeConfig,
@@ -101,6 +114,9 @@ final class SessionManager: @unchecked Sendable {
             bid: nil
         )
         try? await dataManager.saveSession(session)
+        if let metadata = SessionPatientMetadata(sessionConfig.patientDetails).encoded {
+            try? await dataManager.updateSessionMetadata(sessionId, metadata)
+        }
 
         let initResult = await transactionManager.initTransaction(sessionId: sessionId, sessionConfig: sessionConfig, folderName: folderName)
 
@@ -146,6 +162,7 @@ final class SessionManager: @unchecked Sendable {
         }
 
         startFlowCollection()
+        startClock()
 
         transition(to: .recording)
         delegate?.scribe(EkaScribe.shared, didStartSession: sessionId)
@@ -156,6 +173,7 @@ final class SessionManager: @unchecked Sendable {
     func pause() {
         guard currentState == .recording else { return }
         pipeline?.pause()
+        pauseClock()
         transition(to: .paused)
         eventEmitter?.emit(.sessionPaused, .info, "Session paused")
         if let id = activeSessionId {
@@ -166,6 +184,7 @@ final class SessionManager: @unchecked Sendable {
     func resume() {
         guard currentState == .paused else { return }
         pipeline?.resume()
+        resumeClock()
         transition(to: .recording)
         eventEmitter?.emit(.sessionResumed, .info, "Session resumed")
         if let id = activeSessionId {
@@ -175,6 +194,7 @@ final class SessionManager: @unchecked Sendable {
 
     func stop() {
         guard [.recording, .paused].contains(currentState) else { return }
+        stopMonitor()
         transition(to: .stopping)
         eventEmitter?.emit(.sessionStopInitiated, .info, "Session stop initiated")
 
@@ -221,6 +241,7 @@ final class SessionManager: @unchecked Sendable {
                 return
             }
             self.eventEmitter?.emit(.stopTransactionSuccess, .success, "Stop transaction success")
+            self.patchAudioDuration(sessionId: sessionId)
 
             let commitResult = await self.transactionManager.commitTransaction(sessionId: sessionId)
             guard case .success = commitResult else {
@@ -240,9 +261,11 @@ final class SessionManager: @unchecked Sendable {
                 sessionId: sessionId, templateId: "transcript"
             )
 
+            var readyTranscript: SessionResult?
             switch transcriptPollResult {
             case .success(let response):
                 let transcriptResult = Self.mapToTranscriptResult(sessionId: sessionId, response)
+                readyTranscript = transcriptResult
                 self.delegate?.scribe(EkaScribe.shared, didReadyTranscript: sessionId, result: transcriptResult)
                 self.eventEmitter?.emit(.transcriptReady, .success, "Transcript ready")
 
@@ -280,23 +303,23 @@ final class SessionManager: @unchecked Sendable {
 
             case .failed(let error):
                 self.eventEmitter?.emit(.pollResultFailed, .error, "Poll result failed: \(error)")
-                if self.currentState != .completed {
-                    self.handleError(sessionId: sessionId, code: .transcriptionFailed, message: error)
+                if let readyTranscript {
+                    await self.completeWithAvailableOutput(sessionId: sessionId, transcript: readyTranscript)
                 } else {
-                    let scribeError = ScribeError(code: .transcriptionFailed, message: error)
-                    self.delegate?.scribe(EkaScribe.shared, didFailSession: sessionId, error: scribeError)
+                    self.handleError(sessionId: sessionId, code: .transcriptionFailed, message: error)
                 }
 
             case .timeout:
-                if self.currentState != .completed {
+                if let readyTranscript {
+                    self.logger.warn("SessionManager", "Full output poll timeout after transcript: \(sessionId)")
+                    await self.completeWithAvailableOutput(sessionId: sessionId, transcript: readyTranscript)
+                } else {
                     self.eventEmitter?.emit(.pollResultTimeout, .error, "Poll timeout")
                     self.handleError(
                         sessionId: sessionId,
                         code: .pollTimeout,
                         message: "Transcription is still processing. Please retry."
                     )
-                } else {
-                    self.logger.warn("SessionManager", "Full output poll timeout: \(sessionId)")
                 }
             }
 
@@ -308,6 +331,17 @@ final class SessionManager: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    private func completeWithAvailableOutput(sessionId: String, transcript: SessionResult) async {
+        let result: SessionResult
+        if case .success(let output) = await EkaScribe.shared.getSessionOutput(sessionId), !output.templates.isEmpty {
+            result = output
+        } else {
+            result = transcript
+        }
+        delegate?.scribe(EkaScribe.shared, didCompleteSession: sessionId, result: result)
+        eventEmitter?.emit(.sessionCompleted, .success, "Session completed with output still processing")
     }
 
     func cancel() {
@@ -355,6 +389,7 @@ final class SessionManager: @unchecked Sendable {
     }
 
     private func cleanup() {
+        stopMonitor()
         flowCancellables.removeAll()
         pipeline?.cancel()
         pipeline = nil
@@ -369,6 +404,100 @@ final class SessionManager: @unchecked Sendable {
         delegate?.scribe(EkaScribe.shared, didFailWithError: error)
         delegate?.scribe(EkaScribe.shared, didFailSession: sessionId, error: error)
         eventEmitter?.emit(.sessionFailed, .error, message)
+    }
+
+    private func patchAudioDuration(sessionId: String) {
+        let seconds = recordedDurationMs / 1000
+        guard seconds > 0 else { return }
+        var data: [String: ScribeJSONValue] = [:]
+        for (key, value) in activeSessionConfig.flatMap({ TransactionManager.additionalData(for: $0) }) ?? [:] {
+            data[key] = .string(value)
+        }
+        data["audio_duration"] = .number(Double(seconds))
+        let payload = ScribeJSONValue.object(data)
+        Task {
+            if case .failure(let error) = await EkaScribe.shared.patchSessionAdditionalData(sessionId, additionalData: payload) {
+                self.logger.warn("SessionManager", "Audio duration patch failed: \(error)")
+            }
+        }
+    }
+
+    func confirmStillRecording() {
+        awaitingAnswerSinceMs = nil
+        nextPromptMs = recordedDurationMs + config.stillRecordingPromptSec * 1000
+    }
+
+    private func raise(_ alert: ScribeRecordingAlert) {
+        guard let sessionId = activeSessionId else { return }
+        eventEmitter?.emit(.recordingAlert, .info, "Recording alert: \(alert.rawValue)", ["alert": alert.rawValue])
+        delegate?.scribe(EkaScribe.shared, didRaiseAlert: alert, sessionId: sessionId)
+    }
+
+    private func startClock() {
+        accumulatedMs = 0
+        segmentStartMs = timeProvider.nowMillis()
+        nextPromptMs = config.stillRecordingPromptSec * 1000
+        awaitingAnswerSinceMs = nil
+        lowBatteryRaised = false
+        monitorTask?.cancel()
+        monitorTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                await self.checkLimits()
+            }
+        }
+    }
+
+    private func pauseClock() {
+        if let segmentStartMs { accumulatedMs += timeProvider.nowMillis() - segmentStartMs }
+        segmentStartMs = nil
+    }
+
+    private func resumeClock() {
+        segmentStartMs = timeProvider.nowMillis()
+        if awaitingAnswerSinceMs != nil { confirmStillRecording() }
+    }
+
+    private func stopMonitor() {
+        pauseClock()
+        monitorTask?.cancel()
+        monitorTask = nil
+    }
+
+    private func checkLimits() async {
+        let state = currentState
+        guard state == .recording || state == .paused else { return }
+        let recorded = recordedDurationMs
+        if state == .recording {
+            if recorded >= config.maxRecordingSec * 1000 {
+                raise(.durationLimitReached)
+                stop()
+                return
+            }
+            if let since = awaitingAnswerSinceMs {
+                if timeProvider.nowMillis() - since >= config.stillRecordingAnswerSec * 1000 {
+                    awaitingAnswerSinceMs = nil
+                    pause()
+                    raise(.pausedNoResponse)
+                }
+            } else if recorded >= nextPromptMs {
+                awaitingAnswerSinceMs = timeProvider.nowMillis()
+                raise(.stillRecording)
+            }
+        }
+        if !lowBatteryRaised {
+            let threshold = config.lowBatteryLevel
+            let isLow = await MainActor.run { () -> Bool in
+                let device = UIDevice.current
+                device.isBatteryMonitoringEnabled = true
+                return device.batteryState == .unplugged && device.batteryLevel >= 0 && device.batteryLevel <= threshold
+            }
+            if isLow {
+                lowBatteryRaised = true
+                raise(.lowBattery)
+            }
+        }
     }
 
     private func startFlowCollection() {
@@ -389,8 +518,9 @@ final class SessionManager: @unchecked Sendable {
         pipeline?.audioFocusFlow
             .sink { [weak self] hasFocus in
                 guard let self else { return }
-                if !hasFocus {
+                if !hasFocus, currentState == .recording {
                     pause()
+                    raise(.micInUse)
                 }
                 eventEmitter?.emit(.audioFocusChanged, .info, hasFocus ? "Audio focus gained" : "Audio focus lost", ["hasFocus": "\(hasFocus)"])
                 delegate?.scribe(EkaScribe.shared, didChangeAudioFocus: hasFocus)

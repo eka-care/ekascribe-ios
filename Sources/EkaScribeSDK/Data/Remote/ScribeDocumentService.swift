@@ -35,6 +35,18 @@ final class ScribeDocumentService: ScribeDocumentServiceProtocol, @unchecked Sen
         await networkClient.execute(ScribeDocumentEndpoint.addSessionContext(sessionId: sessionId, body: request))
     }
 
+    func removeSessionContext(_ sessionId: String, _ request: SessionContextRequest) async -> NetworkResult<EmptyResponse> {
+        await networkClient.execute(ScribeDocumentEndpoint.removeSessionContext(sessionId: sessionId, body: request))
+    }
+
+    func updateSessionPatient(_ sessionId: String, _ request: UpdateSessionPatientRequest) async -> NetworkResult<EmptyResponse> {
+        await networkClient.execute(ScribeDocumentEndpoint.updateSessionPatient(sessionId: sessionId, body: request))
+    }
+
+    func patchSessionAdditionalData(_ sessionId: String, _ request: UpdateSessionAdditionalDataRequest) async -> NetworkResult<EmptyResponse> {
+        await networkClient.execute(ScribeDocumentEndpoint.patchSessionAdditionalData(sessionId: sessionId, body: request))
+    }
+
     func deleteSession(_ sessionId: String) async -> NetworkResult<EmptyResponse> {
         await networkClient.execute(ScribeDocumentEndpoint.deleteSession(sessionId: sessionId))
     }
