@@ -59,6 +59,8 @@ enum ScribeDocumentEndpoint: RequestProvider {
         switch self {
         case .getSessionDetails(_, let presigned):
             return ["presigned": presigned ? "true" : "false"]
+        case .saveDocument(let body) where body.tiptapJson != nil:
+            return ["tiptap_json": "true"]
         case .suggestDoctors(let name, let specialization):
             var items = ["name": name]
             if let specialization, !specialization.isEmpty { items["specialization"] = specialization }
