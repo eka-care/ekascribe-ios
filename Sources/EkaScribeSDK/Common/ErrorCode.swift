@@ -18,5 +18,8 @@ public enum ErrorCode: String, Codable, Sendable {
     case recorderSetupFailed
     case retryExhausted
     case txnLimitReached
+    case noAudioRecorded
+    case sessionExpired
+    case authenticationRequired
     case unknown
 }

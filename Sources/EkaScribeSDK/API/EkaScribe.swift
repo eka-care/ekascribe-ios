@@ -14,11 +14,14 @@ public final class EkaScribe: @unchecked Sendable {
     var documentService: ScribeDocumentServiceProtocol?
     private var modelDownloader: ModelDownloader?
     private var networkMonitor: NetworkMonitor?
+    private var offlineSync: OfflineSessionSync?
     private var isInitialized = false
     private var config: EkaScribeConfig?
     private var cancellables: Set<AnyCancellable> = []
 
     @Published public private(set) var analyserState: AnalyserState = .idle
+
+    public var prepareSyncedSession: (@Sendable (String) async -> Void)?
 
     public func initialize(config: EkaScribeConfig, delegate: EkaScribeDelegate) throws {
         let logger: Logger = config.debugMode ? DefaultLogger() : NoOpLogger()
@@ -99,9 +102,20 @@ public final class EkaScribe: @unchecked Sendable {
             transactionManager: transactionManager,
             chunkUploader: chunkUploader,
             timeProvider: timeProvider,
-            logger: logger
+            logger: logger,
+            networkMonitor: networkMonitor
         )
         sessionManager.setDelegate(delegate)
+
+        let offlineSync = OfflineSessionSync(
+            dataManager: dataManager,
+            transactionManager: transactionManager,
+            chunkUploader: chunkUploader,
+            networkMonitor: networkMonitor,
+            logger: logger,
+            delegate: delegate,
+            activeSessionId: { [weak sessionManager] in sessionManager?.activeId }
+        )
 
         self.config = config
         self.networkMonitor = networkMonitor
@@ -112,7 +126,9 @@ public final class EkaScribe: @unchecked Sendable {
         self.apiService = apiService
         self.documentService = ScribeDocumentService(networkClient: networkClient)
         self.modelDownloader = downloader
+        self.offlineSync = offlineSync
         self.isInitialized = true
+        offlineSync.start()
 
         downloader.$state
             .sink { [weak self] state in
@@ -170,11 +186,13 @@ public final class EkaScribe: @unchecked Sendable {
         let activeId = sessionManager?.activeId
         let cutoff = Int((Date().timeIntervalSince1970 - interval) * 1000)
         let unfinishedStates: Set<String> = [SessionState.recording.rawValue, SessionState.paused.rawValue, SessionState.stopping.rawValue]
+        let recoverableStages: Set<String> = [TransactionStage.initialize.rawValue, TransactionStage.stop.rawValue]
         var result: [ScribeUnfinishedSession] = []
         for record in records where record.sessionId != activeId
             && record.createdAt >= cutoff
             && unfinishedStates.contains(record.state)
-            && record.uploadStage == TransactionStage.stop.rawValue {
+            && recoverableStages.contains(record.uploadStage)
+            && OfflineSessionPayload.decode(record.metadata)?.awaitingSync != true {
             let chunks = (try? await dataManager.getAllChunks(sessionId: record.sessionId)) ?? []
             guard !chunks.isEmpty else { continue }
             let patient = SessionPatientMetadata.decode(record.sessionMetadata)
@@ -194,6 +212,10 @@ public final class EkaScribe: @unchecked Sendable {
         do {
             let dataManager = try requireDM()
             let transactionManager = try requireTxnManager()
+            if networkMonitor?.isConnected == false {
+                await queueForSync(sessionId)
+                return .failure(ScribeError(code: .networkUnavailable, message: "Saved on this device until the network is back"))
+            }
             try? await dataManager.updateSessionState(sessionId, SessionState.processing.rawValue)
             let progress = await transactionManager.checkAndProgress(sessionId: sessionId, force: true)
             if case .error(let message, let code) = progress {
@@ -206,14 +228,77 @@ public final class EkaScribe: @unchecked Sendable {
         }
     }
 
+    public func getPendingSyncSessions() async -> [ScribePendingSession] {
+        guard let offlineSync, let dataManager = try? requireDM() else { return [] }
+        let syncingId = offlineSync.currentSyncingId
+        var result: [ScribePendingSession] = []
+        for (record, payload) in await offlineSync.pendingRecords() {
+            let chunks = (try? await dataManager.getAllChunks(sessionId: record.sessionId)) ?? []
+            let patient = payload.patient
+            result.append(ScribePendingSession(
+                sessionId: record.sessionId,
+                createdAt: Date(timeIntervalSince1970: TimeInterval(record.createdAt) / 1000),
+                recordedMs: payload.audioDurationSec.map { $0 * 1000 } ?? chunks.reduce(0) { $0 + $1.durationMs },
+                patientName: patient?.name,
+                patientId: patient?.patientId,
+                visitId: patient?.visitId,
+                isSyncing: record.sessionId == syncingId,
+                failureMessage: payload.syncError
+            ))
+        }
+        return result.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    public func syncPendingSessions() {
+        offlineSync?.syncPending()
+    }
+
+    public func syncPendingSessionsAndWait() async {
+        await offlineSync?.syncPendingAndWait()
+    }
+
+    public func hasPendingSync() async -> Bool {
+        await offlineSync?.hasPendingSync() ?? false
+    }
+
+    public func retrySync(_ sessionId: String) async {
+        guard let dataManager = try? requireDM() else { return }
+        await dataManager.updateOfflinePayload(sessionId) { payload in
+            payload.awaitingSync = true
+            payload.syncError = nil
+        }
+        offlineSync?.syncPending()
+    }
+
+    private func queueForSync(_ sessionId: String) async {
+        guard let dataManager = try? requireDM() else { return }
+        await dataManager.updateOfflinePayload(sessionId) { payload in
+            payload.awaitingSync = true
+            payload.syncError = nil
+        }
+        try? await dataManager.updateSessionState(sessionId, SessionState.completed.rawValue)
+    }
+
     public func discardUnfinishedSession(_ sessionId: String) async {
         guard let dataManager = try? requireDM() else { return }
+        let payload = await dataManager.offlinePayload(sessionId)
+        let neverReachedServer = (try? await dataManager.getSession(sessionId))?.uploadStage == TransactionStage.initialize.rawValue
         try? await dataManager.updateUploadStage(sessionId, TransactionStage.cancelled.rawValue)
         try? await dataManager.updateSessionState(sessionId, SessionState.idle.rawValue)
+        await dataManager.updateOfflinePayload(sessionId) { payload in
+            payload.awaitingSync = false
+            payload.syncError = nil
+        }
         for chunk in (try? await dataManager.getAllChunks(sessionId: sessionId)) ?? [] {
             try? FileManager.default.removeItem(atPath: chunk.filePath)
         }
-        _ = await deleteSession(sessionId)
+        if let path = payload?.fullAudioPath {
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        if !neverReachedServer {
+            _ = await deleteSession(sessionId)
+        }
+        try? await dataManager.deleteSession(sessionId)
     }
 
     public func getSessionState() throws -> AnyPublisher<SessionState, Never> {
@@ -490,6 +575,8 @@ public final class EkaScribe: @unchecked Sendable {
         apiService = nil
         documentService = nil
         modelDownloader = nil
+        offlineSync?.stop()
+        offlineSync = nil
         networkMonitor = nil
         config = nil
         isInitialized = false

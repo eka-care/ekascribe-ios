@@ -54,7 +54,18 @@ final class TransactionManager: TransactionManaging {
 
         switch await apiService.createSession(request) {
         case .success(let response, _):
+            if let returnedId = response.sessionId, !returnedId.isEmpty, returnedId != sessionId {
+                return .error(message: "The server created a different session (\(returnedId))", code: .initTransactionFailed)
+            }
             let bid = response.bid ?? ""
+            try? await dataManager.updateStageAndBid(sessionId, TransactionStage.stop.rawValue, bid)
+            return .success(folderName: folderName, bid: bid)
+
+        case .serverError(401, let message, _):
+            return .error(message: message, code: .authenticationRequired)
+
+        case .serverError(409, _, _):
+            let bid = (try? await dataManager.getSession(sessionId))?.bid ?? ""
             try? await dataManager.updateStageAndBid(sessionId, TransactionStage.stop.rawValue, bid)
             return .success(folderName: folderName, bid: bid)
 
@@ -63,7 +74,7 @@ final class TransactionManager: TransactionManaging {
             return .error(message: message, code: mappedCode)
 
         case .networkError(let error):
-            return .error(message: "Network error: \(error.localizedDescription)")
+            return .error(message: "Network error: \(error.localizedDescription)", code: .networkUnavailable)
 
         case .unknownError(let error):
             return .error(message: "Unknown error: \(error.localizedDescription)")
@@ -80,15 +91,27 @@ final class TransactionManager: TransactionManaging {
             try? await dataManager.updateUploadStage(sessionId, TransactionStage.analyzing.rawValue)
             return .success()
 
+        case .serverError(401, let message, _):
+            return .error(message: message, code: .authenticationRequired)
+
+        case .serverError(400, let message, let errorCode) where Self.isAlreadyEnded(message: message, errorCode: errorCode):
+            try? await dataManager.updateUploadStage(sessionId, TransactionStage.analyzing.rawValue)
+            return .success()
+
         case .serverError(_, let message, _):
             return .error(message: message)
 
         case .networkError(let error):
-            return .error(message: "Network error: \(error.localizedDescription)")
+            return .error(message: "Network error: \(error.localizedDescription)", code: .networkUnavailable)
 
         case .unknownError(let error):
             return .error(message: "Unknown error: \(error.localizedDescription)")
         }
+    }
+
+    static func isAlreadyEnded(message: String, errorCode: String?) -> Bool {
+        let text = [message, errorCode ?? ""].joined(separator: " ").lowercased()
+        return text.contains("already ended") || text.contains("already_ended")
     }
 
     func commitTransaction(sessionId: String) async -> TransactionResult {
@@ -105,11 +128,14 @@ final class TransactionManager: TransactionManaging {
             try? await dataManager.updateUploadStage(sessionId, TransactionStage.analyzing.rawValue)
             return .success()
 
+        case .serverError(401, let message, _):
+            return .error(message: message, code: .authenticationRequired)
+
         case .serverError(_, let message, _):
             return .error(message: message)
 
         case .networkError(let error):
-            return .error(message: "Network error: \(error.localizedDescription)")
+            return .error(message: "Network error: \(error.localizedDescription)", code: .networkUnavailable)
 
         case .unknownError(let error):
             return .error(message: "Unknown error: \(error.localizedDescription)")
@@ -154,6 +180,10 @@ final class TransactionManager: TransactionManaging {
                 }
 
                 try? await Task.sleep(nanoseconds: UInt64(pollDelayMs) * 1_000_000)
+
+            case .serverError(410, let message, _):
+                try? await dataManager.updateUploadStage(sessionId, TransactionStage.failure.rawValue)
+                return .failed(error: message.isEmpty ? "The session expired" : message)
 
             case .serverError(_, let message, _):
                 logger.warn("Txn", "Poll server error: \(message)")
@@ -283,7 +313,7 @@ final class TransactionManager: TransactionManaging {
 
         switch stage {
         case .initialize:
-            guard let sessionConfig else {
+            guard let sessionConfig = sessionConfig ?? OfflineSessionPayload.decode(session.metadata)?.sessionConfig else {
                 return .error(message: "No session config for recovery")
             }
             let folderName = session.folderName ?? Self.defaultFolderName()
@@ -326,6 +356,8 @@ final class TransactionManager: TransactionManaging {
             return .success()
         }
     }
+
+    var isConnected: Bool { networkMonitor.isConnected }
 
     static func defaultFolderName() -> String {
         let formatter = DateFormatter()
