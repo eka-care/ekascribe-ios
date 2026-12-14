@@ -8,6 +8,7 @@ protocol PipelineProtocol: AnyObject {
     func resume()
     func stop() async -> FullAudioResult?
     func cancel()
+    func resumeUploads(bid: String)
 
     var audioFocusFlow: AnyPublisher<Bool, Never> { get }
     var audioQualityFlow: AnyPublisher<AudioQualityMetrics, Never> { get }
@@ -19,6 +20,7 @@ protocol PipelineCreating {
         sessionId: String,
         folderName: String,
         bid: String,
+        deferUploads: Bool,
         onEvent: ((SessionEventName, EventType, String, [String: String]) -> Void)?
     ) -> PipelineProtocol
 }

@@ -5,6 +5,7 @@ import Network
 /// Abstraction for network connectivity checks, enabling testability via mocking.
 protocol NetworkMonitoring: Sendable {
     var isConnected: Bool { get }
+    var connectivity: AnyPublisher<Bool, Never> { get }
 }
 
 /// Monitors device network connectivity using `NWPathMonitor`.
@@ -13,6 +14,8 @@ protocol NetworkMonitoring: Sendable {
 /// Updates `isConnected` on the main thread via `@Published`.
 final class NetworkMonitor: NetworkMonitoring, ObservableObject, @unchecked Sendable {
     @Published private(set) var isConnected: Bool = true
+
+    var connectivity: AnyPublisher<Bool, Never> { $isConnected.eraseToAnyPublisher() }
 
     private let monitor: NWPathMonitor
     private let queue = DispatchQueue.global(qos: .background)

@@ -52,3 +52,26 @@ struct SessionPatientMetadata: Codable {
         return try? JSONDecoder().decode(SessionPatientMetadata.self, from: data)
     }
 }
+
+public struct ScribePendingSession: Sendable, Identifiable {
+    public var id: String { sessionId }
+    public let sessionId: String
+    public let createdAt: Date
+    public let recordedMs: Int
+    public let patientName: String?
+    public let patientId: String?
+    public let visitId: String?
+    public let isSyncing: Bool
+    public let failureMessage: String?
+
+    public init(sessionId: String, createdAt: Date, recordedMs: Int, patientName: String?, patientId: String?, visitId: String?, isSyncing: Bool, failureMessage: String?) {
+        self.sessionId = sessionId
+        self.createdAt = createdAt
+        self.recordedMs = recordedMs
+        self.patientName = patientName
+        self.patientId = patientId
+        self.visitId = visitId
+        self.isSyncing = isSyncing
+        self.failureMessage = failureMessage
+    }
+}

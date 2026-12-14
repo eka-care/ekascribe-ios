@@ -29,8 +29,17 @@ public extension EkaScribe {
         let dto = patient.map {
             CreateSessionPatientDTO(oid: $0.patientId, name: $0.name, age: $0.age.map(String.init), gender: $0.biologicalSex)
         }
-        if let dataManager = try? requireDataManager(), let metadata = SessionPatientMetadata(patient).encoded {
-            try? await dataManager.updateSessionMetadata(sessionId, metadata)
+        if let dataManager = try? requireDataManager() {
+            if let metadata = SessionPatientMetadata(patient).encoded {
+                try? await dataManager.updateSessionMetadata(sessionId, metadata)
+            }
+            if let record = try? await dataManager.getSession(sessionId), record.uploadStage == TransactionStage.initialize.rawValue,
+               OfflineSessionPayload.decode(record.metadata) != nil {
+                await dataManager.updateOfflinePayload(sessionId) { payload in
+                    payload.patient = patient.map(OfflineSessionPayload.Patient.init)
+                }
+                return .success(())
+            }
         }
         return await perform({ await $0.updateSessionPatient(sessionId, UpdateSessionPatientRequest(patientDetails: dto)) }) { _ in () }
     }

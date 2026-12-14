@@ -30,6 +30,12 @@ final class SessionManager: @unchecked Sendable {
     private var flowCancellables: Set<AnyCancellable> = []
     private(set) var lastFullAudioPath: String?
     private let micPermissionChecker: MicPermissionChecker
+    private let networkMonitor: NetworkMonitoring?
+    private var isOfflineSession = false
+    private let offlineLock = NSLock()
+    private var reconnectCancellable: AnyCancellable?
+    private var reconnectTask: Task<Void, Never>?
+    private var isReconnecting = false
     private var accumulatedMs: Int = 0
     private var segmentStartMs: Int?
     private var monitorTask: Task<Void, Never>?
@@ -51,7 +57,8 @@ final class SessionManager: @unchecked Sendable {
         chunkUploader: ChunkUploader,
         timeProvider: TimeProvider,
         logger: Logger,
-        micPermissionChecker: MicPermissionChecker = DefaultMicPermissionChecker()
+        micPermissionChecker: MicPermissionChecker = DefaultMicPermissionChecker(),
+        networkMonitor: NetworkMonitoring? = nil
     ) {
         self.config = config
         self.dataManager = dataManager
@@ -61,7 +68,12 @@ final class SessionManager: @unchecked Sendable {
         self.timeProvider = timeProvider
         self.logger = logger
         self.micPermissionChecker = micPermissionChecker
+        self.networkMonitor = networkMonitor
     }
+
+    private var isOnline: Bool { networkMonitor?.isConnected ?? true }
+
+    static let noAudioMessage = "No audio was recorded. Record the visit again."
 
     func setDelegate(_ delegate: EkaScribeDelegate) {
         self.delegate = delegate
@@ -117,33 +129,47 @@ final class SessionManager: @unchecked Sendable {
         if let metadata = SessionPatientMetadata(sessionConfig.patientDetails).encoded {
             try? await dataManager.updateSessionMetadata(sessionId, metadata)
         }
+        try? await dataManager.updateSessionPayload(sessionId, OfflineSessionPayload(sessionConfig).encoded)
 
-        let initResult = await transactionManager.initTransaction(sessionId: sessionId, sessionConfig: sessionConfig, folderName: folderName)
+        let initResult: TransactionResult = isOnline
+            ? await transactionManager.initTransaction(sessionId: sessionId, sessionConfig: sessionConfig, folderName: folderName)
+            : .error(message: "Network unavailable", code: .networkUnavailable)
 
-        guard case .success(_, let bid) = initResult else {
-            transition(to: .error)
-            let message: String
-            let errorCode: ErrorCode
-            if case .error(let errorMessage, let code) = initResult {
-                message = errorMessage
-                errorCode = code ?? .initTransactionFailed
-            } else {
-                message = "Init failed"
-                errorCode = .initTransactionFailed
+        switch initResult {
+        case .success(_, let bid):
+            isOfflineSession = false
+            eventEmitter?.emit(.initTransactionSuccess, .success, "Init transaction success")
+            await startPipeline(sessionId: sessionId, folderName: folderName, bid: bid, onStart: onStart, onError: onError)
+
+        case .error(let message, .networkUnavailable):
+            isOfflineSession = true
+            eventEmitter?.emit(.recordingOffline, .info, "Recording offline: \(message)")
+            await startPipeline(sessionId: sessionId, folderName: folderName, bid: "", onStart: onStart, onError: onError)
+            if pipeline != nil {
+                watchForReconnect(sessionId: sessionId, folderName: folderName)
             }
-            let error = ScribeError(code: errorCode, message: message)
+
+        case .error(let message, let code):
+            transition(to: .error)
+            let error = ScribeError(code: code ?? .initTransactionFailed, message: message)
             delegate?.scribe(EkaScribe.shared, didFailWithError: error)
             onError(error)
             eventEmitter?.emit(.initTransactionFailed, .error, message)
-            return
         }
+    }
 
-        eventEmitter?.emit(.initTransactionSuccess, .success, "Init transaction success")
-
+    private func startPipeline(
+        sessionId: String,
+        folderName: String,
+        bid: String,
+        onStart: (String) -> Void,
+        onError: (ScribeError) -> Void
+    ) async {
         pipeline = pipelineFactory.create(
             sessionId: sessionId,
             folderName: folderName,
             bid: bid,
+            deferUploads: isOfflineSession,
             onEvent: { [weak self] name, type, message, metadata in
                 self?.eventEmitter?.emit(name, type, message, metadata)
             }
@@ -204,10 +230,29 @@ final class SessionManager: @unchecked Sendable {
                 cleanup()
             }
 
+            self.reconnectCancellable = nil
+            let stillOffline = self.offlineLock.withLock {
+                if self.isOfflineSession { self.reconnectTask?.cancel() }
+                return self.isOfflineSession
+            }
+            if !stillOffline {
+                await self.reconnectTask?.value
+            }
+
             let fullAudioResult = await self.pipeline?.stop()
             let chunkCount = (try? await self.dataManager.getChunkCount(sessionId: sessionId)) ?? 0
             self.eventEmitter?.emit(.pipelineStopped, .info, "Pipeline stopped")
             self.delegate?.scribe(EkaScribe.shared, didStopSession: sessionId, chunkCount: chunkCount)
+
+            if stillOffline {
+                if chunkCount == 0 {
+                    try? await self.dataManager.updateUploadStage(sessionId, TransactionStage.failure.rawValue)
+                    self.handleError(sessionId: sessionId, code: .noAudioRecorded, message: Self.noAudioMessage)
+                    return
+                }
+                await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
+                return
+            }
 
             self.transition(to: .processing)
 
@@ -225,11 +270,19 @@ final class SessionManager: @unchecked Sendable {
             )
 
             if !allUploaded {
+                if !self.isOnline {
+                    await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
+                    return
+                }
                 self.handleError(sessionId: sessionId, code: .retryExhausted, message: "Not all chunks uploaded")
                 return
             }
 
             let stopResult = await self.transactionManager.stopTransaction(sessionId: sessionId)
+            if case .error(_, .networkUnavailable) = stopResult {
+                await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
+                return
+            }
             guard case .success = stopResult else {
                 let message: String
                 if case .error(let errorMessage, _) = stopResult {
@@ -244,6 +297,10 @@ final class SessionManager: @unchecked Sendable {
             self.patchAudioDuration(sessionId: sessionId)
 
             let commitResult = await self.transactionManager.commitTransaction(sessionId: sessionId)
+            if case .error(_, .networkUnavailable) = commitResult {
+                await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
+                return
+            }
             guard case .success = commitResult else {
                 let message: String
                 if case .error(let errorMessage, _) = commitResult {
@@ -333,6 +390,69 @@ final class SessionManager: @unchecked Sendable {
         }
     }
 
+    private func queueForSync(sessionId: String, fullAudio: FullAudioResult?) async {
+        let seconds = recordedDurationMs / 1000
+        await dataManager.updateOfflinePayload(sessionId) { payload in
+            payload.awaitingSync = true
+            payload.syncError = nil
+            payload.fullAudioPath = fullAudio?.filePath
+            payload.audioDurationSec = seconds > 0 ? seconds : nil
+        }
+        lastFullAudioPath = fullAudio?.filePath
+        transition(to: .completed)
+        eventEmitter?.emit(.sessionQueuedForSync, .info, "Session saved on device until the network is back")
+        delegate?.scribe(EkaScribe.shared, didQueueSessionForSync: sessionId)
+        EkaScribe.shared.syncPendingSessions()
+    }
+
+    private func watchForReconnect(sessionId: String, folderName: String) {
+        guard let networkMonitor else { return }
+        reconnectCancellable = networkMonitor.connectivity
+            .removeDuplicates()
+            .filter { $0 }
+            .sink { [weak self] _ in
+                self?.reconnect(sessionId: sessionId, folderName: folderName)
+            }
+    }
+
+    private func reconnect(sessionId: String, folderName: String) {
+        let sessionConfig: SessionConfig? = offlineLock.withLock {
+            guard isOfflineSession, !isReconnecting, activeSessionId == sessionId,
+                  [.recording, .paused].contains(currentState),
+                  let config = activeSessionConfig else { return nil }
+            isReconnecting = true
+            return config
+        }
+        guard let sessionConfig else { return }
+
+        reconnectTask = Task { [weak self] in
+            guard let self else { return }
+            let result = await transactionManager.initTransaction(sessionId: sessionId, sessionConfig: sessionConfig, folderName: folderName)
+            switch result {
+            case .success(_, let bid):
+                let promoted: Bool = offlineLock.withLock {
+                    isReconnecting = false
+                    guard !Task.isCancelled, activeSessionId == sessionId else { return false }
+                    isOfflineSession = false
+                    return true
+                }
+                guard promoted else { return }
+                reconnectCancellable = nil
+                eventEmitter?.emit(.initTransactionSuccess, .success, "Session created after the network came back")
+                pipeline?.resumeUploads(bid: bid)
+
+            case .error(let message, .networkUnavailable):
+                offlineLock.withLock { isReconnecting = false }
+                logger.warn("SessionManager", "Create still failing on network: \(message)")
+
+            case .error(let message, _):
+                offlineLock.withLock { isReconnecting = false }
+                reconnectCancellable = nil
+                eventEmitter?.emit(.initTransactionFailed, .error, message)
+            }
+        }
+    }
+
     private func completeWithAvailableOutput(sessionId: String, transcript: SessionResult) async {
         let result: SessionResult
         if case .success(let output) = await EkaScribe.shared.getSessionOutput(sessionId), !output.templates.isEmpty {
@@ -389,6 +509,13 @@ final class SessionManager: @unchecked Sendable {
     }
 
     private func cleanup() {
+        offlineLock.withLock {
+            isOfflineSession = false
+            isReconnecting = false
+        }
+        reconnectCancellable = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
         stopMonitor()
         flowCancellables.removeAll()
         pipeline?.cancel()

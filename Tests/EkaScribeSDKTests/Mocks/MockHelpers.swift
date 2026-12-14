@@ -145,6 +145,10 @@ final class MockDataManager: DataManager {
         sessions[sessionId]?.sessionMetadata = metadata
     }
 
+    func updateSessionPayload(_ sessionId: String, _ payload: String?) async throws {
+        sessions[sessionId]?.metadata = payload
+    }
+
     func updateStageAndBid(_ sessionId: String, _ stage: String, _ bid: String) async throws {
         sessions[sessionId]?.uploadStage = stage
         sessions[sessionId]?.bid = bid
@@ -266,13 +270,14 @@ final class MockScribeAPIService: ScribeAPIServiceProtocol {
     var stopCallCount = 0
     var commitCallCount = 0
     var getResultCallCount = 0
+    var createdSessionIdOverride: String?
 
     func createSession(_ request: CreateSessionRequest) async -> NetworkResult<CreateSessionResponse> {
         initCallCount += 1
         switch initResult {
         case .success(let response, let statusCode):
             let uploadUrl: ScribeJSONValue? = response.bId.map { ["uploadData": ["fields": ["x-amz-meta-bid": .string($0)]]] }
-            return .success(CreateSessionResponse(sessionId: request.sessionId, status: "created", uploadUrl: uploadUrl), statusCode: statusCode)
+            return .success(CreateSessionResponse(sessionId: createdSessionIdOverride ?? request.sessionId, status: "created", uploadUrl: uploadUrl), statusCode: statusCode)
         case .serverError(let statusCode, let message, let errorCode):
             return .serverError(statusCode: statusCode, message: message, errorCode: errorCode)
         case .networkError(let error):
@@ -418,6 +423,8 @@ final class MockPipeline: PipelineProtocol {
         return stopResult
     }
     func cancel() { cancelCalled = true }
+    var resumedBid: String?
+    func resumeUploads(bid: String) { resumedBid = bid }
 }
 
 // MARK: - MockPipelineFactory
@@ -426,15 +433,18 @@ final class MockPipelineFactory: PipelineCreating {
     var mockPipeline = MockPipeline()
     var createCallCount = 0
     var lastSessionId: String?
+    var lastDeferUploads: Bool?
 
     func create(
         sessionId: String,
         folderName: String,
         bid: String,
+        deferUploads: Bool = false,
         onEvent: ((SessionEventName, EventType, String, [String: String]) -> Void)? = nil
     ) -> PipelineProtocol {
         createCallCount += 1
         lastSessionId = sessionId
+        lastDeferUploads = deferUploads
         return mockPipeline
     }
 }
@@ -469,9 +479,19 @@ final class MockEkaScribeDelegate: EkaScribeDelegate {
     var didChangeAudioFocusValue: Bool?
     var emittedEvents: [SessionEvent] = []
     var raisedAlerts: [ScribeRecordingAlert] = []
+    var didQueueSessionId: String?
 
     func scribe(_ scribe: EkaScribe, didRaiseAlert alert: ScribeRecordingAlert, sessionId: String) {
         raisedAlerts.append(alert)
+    }
+
+    func scribe(_ scribe: EkaScribe, didQueueSessionForSync sessionId: String) {
+        didQueueSessionId = sessionId
+    }
+
+    var didFailSyncingError: ScribeError?
+    func scribe(_ scribe: EkaScribe, didFailSyncingSession sessionId: String, error: ScribeError) {
+        didFailSyncingError = error
     }
 
     func scribe(_ scribe: EkaScribe, didStartSession sessionId: String) {
@@ -558,7 +578,12 @@ final class MockTokenStorage: EkaScribeTokenStorage {
 // MARK: - MockNetworkMonitor
 
 final class MockNetworkMonitor: NetworkMonitoring, @unchecked Sendable {
-    var isConnected: Bool = true
+    private let subject = CurrentValueSubject<Bool, Never>(true)
+    var isConnected: Bool {
+        get { subject.value }
+        set { subject.send(newValue) }
+    }
+    var connectivity: AnyPublisher<Bool, Never> { subject.eraseToAnyPublisher() }
 }
 
 // MARK: - Test Helpers

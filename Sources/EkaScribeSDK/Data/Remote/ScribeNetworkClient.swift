@@ -78,6 +78,9 @@ final class ScribeNetworkClient: @unchecked Sendable {
                 let message = info.message ?? HTTPURLResponse.localizedString(forStatusCode: statusCode)
                 return .serverError(statusCode: statusCode, message: message, errorCode: info.errorCode)
             }
+            if statusCode >= 400 {
+                return .serverError(statusCode: statusCode, message: HTTPURLResponse.localizedString(forStatusCode: statusCode))
+            }
             return .unknownError(afError)
         }
     }
@@ -101,6 +104,9 @@ final class ScribeNetworkClient: @unchecked Sendable {
                 let info = extractErrorInfo(data: data)
                 let message = info.message ?? HTTPURLResponse.localizedString(forStatusCode: statusCode)
                 return .serverError(statusCode: statusCode, message: message, errorCode: info.errorCode)
+            }
+            if statusCode >= 400 {
+                return .serverError(statusCode: statusCode, message: HTTPURLResponse.localizedString(forStatusCode: statusCode))
             }
             return .unknownError(afError)
         }
