@@ -82,6 +82,40 @@ final class OfflineSessionSyncTests: XCTestCase {
         OfflineSessionPayload.decode(dataManager.sessions[sessionId]?.metadata)
     }
 
+    private func markStopInFlight() async {
+        await dataManager.updateOfflinePayload(sessionId) { $0.stopInFlight = true }
+    }
+
+    func testInterruptedStopIsQueuedForSync() async throws {
+        try await saveQueuedSession(stage: .stop, withChunk: true, awaitingSync: false)
+        await markStopInFlight()
+
+        await sut.recoverInterruptedStops()
+
+        XCTAssertEqual(payload?.awaitingSync, true)
+        XCTAssertNil(payload?.stopInFlight)
+        XCTAssertEqual(dataManager.sessions[sessionId]?.state, SessionState.completed.rawValue)
+        let pending = await sut.pendingRecords()
+        XCTAssertEqual(pending.map(\.0.sessionId), [sessionId])
+    }
+
+    func testInterruptedStopOfSettledSessionIsIgnored() async throws {
+        try await saveQueuedSession(stage: .completed, withChunk: true, awaitingSync: false)
+        await markStopInFlight()
+
+        await sut.recoverInterruptedStops()
+
+        XCTAssertEqual(payload?.awaitingSync, false)
+    }
+
+    func testSessionWithoutStopMarkIsNotRecovered() async throws {
+        try await saveQueuedSession(stage: .stop, withChunk: true, awaitingSync: false)
+
+        await sut.recoverInterruptedStops()
+
+        XCTAssertEqual(payload?.awaitingSync, false)
+    }
+
     func testEndedSessionWithoutNoteStaysQueued() async throws {
         try await saveQueuedSession(stage: .stop, withChunk: true)
         apiService.getResultResult = .success(ScribeResultResponse(data: nil), statusCode: 202)

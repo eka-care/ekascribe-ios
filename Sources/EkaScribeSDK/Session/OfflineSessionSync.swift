@@ -56,7 +56,33 @@ final class OfflineSessionSync: @unchecked Sendable {
             .removeDuplicates()
             .filter { $0 }
             .sink { [weak self] _ in self?.syncPending() }
-        syncPending()
+        Task { [weak self] in
+            guard let self else { return }
+            await self.recoverInterruptedStops()
+            self.syncPending()
+        }
+    }
+
+    /// Queues sessions whose stop was still running when the app was killed. `SessionManager` marks a
+    /// session `stopInFlight` for the whole stop (upload, end, commit, poll) and clears the mark when the
+    /// stop finishes, so a mark found here belongs to a process that no longer runs.
+    func recoverInterruptedStops() async {
+        let activeId = activeSessionId()
+        let records = (try? await dataManager.getAllSessions()) ?? []
+        for record in records where record.sessionId != activeId
+            && !Self.settledStages.contains(record.uploadStage) {
+            guard OfflineSessionPayload.decode(record.metadata)?.stopInFlight == true else { continue }
+            let sessionId = record.sessionId
+            logger.info("OfflineSync", "recovering interrupted stop session=\(sessionId) stage=\(record.uploadStage) state=\(record.state)")
+            await dataManager.updateOfflinePayload(sessionId) { payload in
+                payload.stopInFlight = nil
+                payload.awaitingSync = true
+                payload.syncError = nil
+            }
+            try? await dataManager.updateSessionState(sessionId, SessionState.completed.rawValue)
+            SessionEventEmitter(delegate: delegate, scribe: EkaScribe.shared, sessionId: sessionId)
+                .emit(.sessionQueuedForSync, .info, "Session stop was interrupted; finishing it in the background")
+        }
     }
 
     func stop() {

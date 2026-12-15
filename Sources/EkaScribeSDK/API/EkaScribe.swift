@@ -195,7 +195,7 @@ public final class EkaScribe: @unchecked Sendable {
             && record.createdAt >= cutoff
             && unfinishedStates.contains(record.state)
             && recoverableStages.contains(record.uploadStage)
-            && OfflineSessionPayload.decode(record.metadata)?.awaitingSync != true {
+            && OfflineSessionPayload.decode(record.metadata).map({ $0.awaitingSync || $0.stopInFlight == true }) != true {
             let chunks = (try? await dataManager.getAllChunks(sessionId: record.sessionId)) ?? []
             guard !chunks.isEmpty else { continue }
             let patient = SessionPatientMetadata.decode(record.sessionMetadata)

@@ -227,168 +227,183 @@ final class SessionManager: @unchecked Sendable {
         transition(to: .stopping)
         eventEmitter?.emit(.sessionStopInitiated, .info, "Session stop initiated")
 
+        let backgroundTask = BackgroundTaskGuard(name: "EkaScribe.stopSession", logger: logger)
         stopTask = Task { [weak self] in
-            guard let self, let sessionId = self.activeSessionId else { return }
-            defer {
-                cleanup()
+            guard let self, let sessionId = self.activeSessionId else {
+                backgroundTask.end()
+                return
             }
+            // Marks the stop as in flight on disk. If the app is killed before `runStop` returns,
+            // the next launch finds the mark and finishes the upload, end and poll for this session.
+            await self.dataManager.updateOfflinePayload(sessionId) { $0.stopInFlight = true }
+            await self.runStop(sessionId: sessionId)
+            await self.dataManager.updateOfflinePayload(sessionId) { $0.stopInFlight = nil }
+            self.cleanup()
+            backgroundTask.end()
+        }
+    }
 
-            self.reconnectCancellable = nil
-            let stillOffline = self.offlineLock.withLock {
-                if self.isOfflineSession { self.reconnectTask?.cancel() }
-                return self.isOfflineSession
+    private func runStop(sessionId: String) async {
+        self.reconnectCancellable = nil
+        let stillOffline = self.offlineLock.withLock {
+            if self.isOfflineSession { self.reconnectTask?.cancel() }
+            return self.isOfflineSession
+        }
+        if !stillOffline {
+            await self.reconnectTask?.value
+        }
+
+        let fullAudioResult = await self.pipeline?.stop()
+        let recordedSec = self.recordedDurationMs / 1000
+        await self.dataManager.updateOfflinePayload(sessionId) { payload in
+            payload.fullAudioPath = fullAudioResult?.filePath
+            payload.audioDurationSec = recordedSec > 0 ? recordedSec : nil
+        }
+        let chunkCount = (try? await self.dataManager.getChunkCount(sessionId: sessionId)) ?? 0
+        self.eventEmitter?.emit(.pipelineStopped, .info, "Pipeline stopped")
+        self.delegate?.scribe(EkaScribe.shared, didStopSession: sessionId, chunkCount: chunkCount)
+
+        if stillOffline {
+            if chunkCount == 0 {
+                try? await self.dataManager.updateUploadStage(sessionId, TransactionStage.failure.rawValue)
+                self.handleError(sessionId: sessionId, code: .noAudioRecorded, message: Self.noAudioMessage)
+                return
             }
-            if !stillOffline {
-                await self.reconnectTask?.value
+            await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
+            return
+        }
+
+        self.transition(to: .processing)
+
+        self.eventEmitter?.emit(.uploadRetryStarted, .info, "Retrying uploads")
+        let allUploaded = await self.transactionManager.retryFailedUploads(
+            sessionId: sessionId,
+            onChunkEvent: { [weak self] name, type, message, metadata in
+                self?.eventEmitter?.emit(name, type, message, metadata)
             }
+        )
+        self.eventEmitter?.emit(
+            .uploadRetryCompleted,
+            allUploaded ? .success : .error,
+            "Upload retry \(allUploaded ? "success" : "partial")"
+        )
 
-            let fullAudioResult = await self.pipeline?.stop()
-            let chunkCount = (try? await self.dataManager.getChunkCount(sessionId: sessionId)) ?? 0
-            self.eventEmitter?.emit(.pipelineStopped, .info, "Pipeline stopped")
-            self.delegate?.scribe(EkaScribe.shared, didStopSession: sessionId, chunkCount: chunkCount)
-
-            if stillOffline {
-                if chunkCount == 0 {
-                    try? await self.dataManager.updateUploadStage(sessionId, TransactionStage.failure.rawValue)
-                    self.handleError(sessionId: sessionId, code: .noAudioRecorded, message: Self.noAudioMessage)
-                    return
-                }
+        if !allUploaded {
+            if !self.isOnline {
                 await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
                 return
             }
+            self.handleError(sessionId: sessionId, code: .retryExhausted, message: "Not all chunks uploaded")
+            return
+        }
 
-            self.transition(to: .processing)
-
-            self.eventEmitter?.emit(.uploadRetryStarted, .info, "Retrying uploads")
-            let allUploaded = await self.transactionManager.retryFailedUploads(
-                sessionId: sessionId,
-                onChunkEvent: { [weak self] name, type, message, metadata in
-                    self?.eventEmitter?.emit(name, type, message, metadata)
-                }
-            )
-            self.eventEmitter?.emit(
-                .uploadRetryCompleted,
-                allUploaded ? .success : .error,
-                "Upload retry \(allUploaded ? "success" : "partial")"
-            )
-
-            if !allUploaded {
-                if !self.isOnline {
-                    await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
-                    return
-                }
-                self.handleError(sessionId: sessionId, code: .retryExhausted, message: "Not all chunks uploaded")
-                return
+        let stopResult = await self.transactionManager.stopTransaction(sessionId: sessionId)
+        if case .error(_, .networkUnavailable) = stopResult {
+            await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
+            return
+        }
+        guard case .success = stopResult else {
+            let message: String
+            if case .error(let errorMessage, _) = stopResult {
+                message = errorMessage
+            } else {
+                message = "Stop failed"
             }
+            self.handleError(sessionId: sessionId, code: .stopTransactionFailed, message: message)
+            return
+        }
+        self.eventEmitter?.emit(.stopTransactionSuccess, .success, "Stop transaction success")
+        self.patchAudioDuration(sessionId: sessionId)
 
-            let stopResult = await self.transactionManager.stopTransaction(sessionId: sessionId)
-            if case .error(_, .networkUnavailable) = stopResult {
-                await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
-                return
+        let commitResult = await self.transactionManager.commitTransaction(sessionId: sessionId)
+        if case .error(_, .networkUnavailable) = commitResult {
+            await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
+            return
+        }
+        guard case .success = commitResult else {
+            let message: String
+            if case .error(let errorMessage, _) = commitResult {
+                message = errorMessage
+            } else {
+                message = "Commit failed"
             }
-            guard case .success = stopResult else {
-                let message: String
-                if case .error(let errorMessage, _) = stopResult {
-                    message = errorMessage
-                } else {
-                    message = "Stop failed"
-                }
-                self.handleError(sessionId: sessionId, code: .stopTransactionFailed, message: message)
-                return
-            }
-            self.eventEmitter?.emit(.stopTransactionSuccess, .success, "Stop transaction success")
-            self.patchAudioDuration(sessionId: sessionId)
+            self.handleError(sessionId: sessionId, code: .commitTransactionFailed, message: message)
+            return
+        }
+        self.eventEmitter?.emit(.commitTransactionSuccess, .success, "Commit transaction success")
 
-            let commitResult = await self.transactionManager.commitTransaction(sessionId: sessionId)
-            if case .error(_, .networkUnavailable) = commitResult {
-                await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
-                return
-            }
-            guard case .success = commitResult else {
-                let message: String
-                if case .error(let errorMessage, _) = commitResult {
-                    message = errorMessage
-                } else {
-                    message = "Commit failed"
-                }
-                self.handleError(sessionId: sessionId, code: .commitTransactionFailed, message: message)
-                return
-            }
-            self.eventEmitter?.emit(.commitTransactionSuccess, .success, "Commit transaction success")
+        // ── Phase 1: Poll for transcript ──
+        let transcriptPollResult = await self.transactionManager.pollResult(
+            sessionId: sessionId, templateId: "transcript"
+        )
 
-            // ── Phase 1: Poll for transcript ──
-            let transcriptPollResult = await self.transactionManager.pollResult(
-                sessionId: sessionId, templateId: "transcript"
-            )
+        var readyTranscript: SessionResult?
+        switch transcriptPollResult {
+        case .success(let response):
+            let transcriptResult = Self.mapToTranscriptResult(sessionId: sessionId, response)
+            readyTranscript = transcriptResult
+            self.delegate?.scribe(EkaScribe.shared, didReadyTranscript: sessionId, result: transcriptResult)
+            self.eventEmitter?.emit(.transcriptReady, .success, "Transcript ready")
 
-            var readyTranscript: SessionResult?
-            switch transcriptPollResult {
-            case .success(let response):
-                let transcriptResult = Self.mapToTranscriptResult(sessionId: sessionId, response)
-                readyTranscript = transcriptResult
-                self.delegate?.scribe(EkaScribe.shared, didReadyTranscript: sessionId, result: transcriptResult)
-                self.eventEmitter?.emit(.transcriptReady, .success, "Transcript ready")
+            // Mark session COMPLETED after transcript so client can start a new session
+            try? await self.dataManager.updateSessionState(sessionId, SessionState.completed.rawValue)
+            self.transition(to: .completed)
 
-                // Mark session COMPLETED after transcript so client can start a new session
+        case .failed(let error):
+            self.logger.warn("SessionManager", "Transcript poll failed: \(error), proceeding to full output")
+
+        case .timeout:
+            self.logger.warn("SessionManager", "Transcript poll timeout, proceeding to full output")
+        }
+
+        // ── Phase 2: Poll for full output ──
+        let fullPollResult = await self.transactionManager.pollResult(
+            sessionId: sessionId, templateId: nil
+        )
+
+        switch fullPollResult {
+        case .success(let response):
+            let outputResult = Self.mapToOutputResult(sessionId: sessionId, response)
+            self.delegate?.scribe(EkaScribe.shared, didReadyOutput: sessionId, result: outputResult)
+            self.eventEmitter?.emit(.outputReady, .success, "Output templates ready")
+
+            // If not already COMPLETED (transcript failed/timed out), mark now
+            if self.currentState != .completed {
                 try? await self.dataManager.updateSessionState(sessionId, SessionState.completed.rawValue)
                 self.transition(to: .completed)
-
-            case .failed(let error):
-                self.logger.warn("SessionManager", "Transcript poll failed: \(error), proceeding to full output")
-
-            case .timeout:
-                self.logger.warn("SessionManager", "Transcript poll timeout, proceeding to full output")
             }
 
-            // ── Phase 2: Poll for full output ──
-            let fullPollResult = await self.transactionManager.pollResult(
-                sessionId: sessionId, templateId: nil
-            )
+            let fullResult = Self.mapToSessionResult(sessionId: sessionId, response)
+            self.delegate?.scribe(EkaScribe.shared, didCompleteSession: sessionId, result: fullResult)
+            self.eventEmitter?.emit(.sessionCompleted, .success, "Session completed")
 
-            switch fullPollResult {
-            case .success(let response):
-                let outputResult = Self.mapToOutputResult(sessionId: sessionId, response)
-                self.delegate?.scribe(EkaScribe.shared, didReadyOutput: sessionId, result: outputResult)
-                self.eventEmitter?.emit(.outputReady, .success, "Output templates ready")
-
-                // If not already COMPLETED (transcript failed/timed out), mark now
-                if self.currentState != .completed {
-                    try? await self.dataManager.updateSessionState(sessionId, SessionState.completed.rawValue)
-                    self.transition(to: .completed)
-                }
-
-                let fullResult = Self.mapToSessionResult(sessionId: sessionId, response)
-                self.delegate?.scribe(EkaScribe.shared, didCompleteSession: sessionId, result: fullResult)
-                self.eventEmitter?.emit(.sessionCompleted, .success, "Session completed")
-
-            case .failed(let error):
-                self.eventEmitter?.emit(.pollResultFailed, .error, "Poll result failed: \(error)")
-                if let readyTranscript {
-                    await self.completeWithAvailableOutput(sessionId: sessionId, transcript: readyTranscript)
-                } else {
-                    self.handleError(sessionId: sessionId, code: .transcriptionFailed, message: error)
-                }
-
-            case .timeout:
-                if let readyTranscript {
-                    self.logger.warn("SessionManager", "Full output poll timeout after transcript: \(sessionId)")
-                    await self.completeWithAvailableOutput(sessionId: sessionId, transcript: readyTranscript)
-                } else {
-                    self.eventEmitter?.emit(.pollResultTimeout, .error, "Poll timeout")
-                    self.handleError(
-                        sessionId: sessionId,
-                        code: .pollTimeout,
-                        message: "Transcription is still processing. Please retry."
-                    )
-                }
+        case .failed(let error):
+            self.eventEmitter?.emit(.pollResultFailed, .error, "Poll result failed: \(error)")
+            if let readyTranscript {
+                await self.completeWithAvailableOutput(sessionId: sessionId, transcript: readyTranscript)
+            } else {
+                self.handleError(sessionId: sessionId, code: .transcriptionFailed, message: error)
             }
 
-            if let fullAudioResult {
-                self.lastFullAudioPath = fullAudioResult.filePath
-                Task { [weak self] in
-                    guard let self else { return }
-                    await self.uploadFullAudio(fullAudioResult)
-                }
+        case .timeout:
+            if let readyTranscript {
+                self.logger.warn("SessionManager", "Full output poll timeout after transcript: \(sessionId)")
+                await self.completeWithAvailableOutput(sessionId: sessionId, transcript: readyTranscript)
+            } else {
+                self.eventEmitter?.emit(.pollResultTimeout, .error, "Poll timeout")
+                self.handleError(
+                    sessionId: sessionId,
+                    code: .pollTimeout,
+                    message: "Transcription is still processing. Please retry."
+                )
+            }
+        }
+
+        if let fullAudioResult {
+            self.lastFullAudioPath = fullAudioResult.filePath
+            Task { [weak self] in
+                guard let self else { return }
+                await self.uploadFullAudio(fullAudioResult)
             }
         }
     }

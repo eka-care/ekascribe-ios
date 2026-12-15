@@ -28,6 +28,7 @@ struct OfflineSessionPayload: Codable {
     var syncError: String?
     var fullAudioPath: String?
     var audioDurationSec: Int?
+    var stopInFlight: Bool?
 
     init(_ config: SessionConfig) {
         languages = config.languages
