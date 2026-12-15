@@ -2,9 +2,11 @@ import Foundation
 
 final class ScribeAPIService: ScribeAPIServiceProtocol {
     private let networkClient: ScribeNetworkClient
+    private let urlSession: URLSession
 
-    init(networkClient: ScribeNetworkClient) {
+    init(networkClient: ScribeNetworkClient, urlSession: URLSession = .shared) {
         self.networkClient = networkClient
+        self.urlSession = urlSession
     }
 
     func createSession(_ request: CreateSessionRequest) async -> NetworkResult<CreateSessionResponse> {
@@ -28,15 +30,77 @@ final class ScribeAPIService: ScribeAPIServiceProtocol {
     }
 
     func getTransactionResult(_ sessionId: String, templateId: String? = nil) async -> NetworkResult<ScribeResultResponse> {
-        await networkClient.execute(ScribeEndpoint.getTransactionResult(sessionId: sessionId, templateId: templateId))
+        let status: NetworkResult<SessionStatusResponse> = await networkClient.execute(
+            ScribeEndpoint.getSession(sessionId: sessionId, templateId: templateId)
+        )
+        switch status {
+        case .success(_, let statusCode):
+            guard statusCode != 202 else {
+                return .success(ScribeResultResponse(data: nil), statusCode: statusCode)
+            }
+            return await loadSessionResult(sessionId, statusCode: statusCode)
+        case .serverError(let statusCode, let message, let errorCode):
+            return .serverError(statusCode: statusCode, message: message, errorCode: errorCode)
+        case .networkError(let error):
+            return .networkError(error)
+        case .unknownError(let error):
+            return .unknownError(error)
+        }
+    }
+
+    func getSessionResult(_ sessionId: String) async -> NetworkResult<ScribeResultResponse> {
+        await loadSessionResult(sessionId, statusCode: 200)
     }
 
     func convertTransactionResult(_ sessionId: String, templateId: String) async -> NetworkResult<TemplateConversionResponse> {
-        await networkClient.execute(ScribeEndpoint.convertTransactionResult(sessionId: sessionId, templateId: templateId))
+        await networkClient.execute(ScribeEndpoint.processTemplate(sessionId: sessionId, templateId: templateId))
     }
 
-    func updateSession(_ sessionId: String, _ request: [UpdateSessionRequestItem]) async -> NetworkResult<UpdateSessionResponse> {
-        await networkClient.execute(ScribeEndpoint.updateSession(sessionId: sessionId, body: request))
+    private func loadSessionResult(_ sessionId: String, statusCode: Int) async -> NetworkResult<ScribeResultResponse> {
+        let detailsResult: NetworkResult<SessionDetailsResponse> = await networkClient.execute(
+            ScribeDocumentEndpoint.getSessionDetails(sessionId: sessionId, presigned: true)
+        )
+        let details: SessionDetailsDTO
+        switch detailsResult {
+        case .success(let response, _):
+            guard let data = response.data else {
+                return .serverError(statusCode: -1, message: "Session \(sessionId) has no details")
+            }
+            details = data
+        case .serverError(let code, let message, let errorCode):
+            return .serverError(statusCode: code, message: message, errorCode: errorCode)
+        case .networkError(let error):
+            return .networkError(error)
+        case .unknownError(let error):
+            return .unknownError(error)
+        }
+
+        do {
+            let contents = try await downloadContents(ScribeResultAssembler.downloadableDocuments(details))
+            return .success(ScribeResultAssembler.build(details, contents: contents), statusCode: statusCode)
+        } catch {
+            return .networkError(error)
+        }
+    }
+
+    private func downloadContents(_ documents: [(documentId: String, url: URL)]) async throws -> [String: String] {
+        let session = urlSession
+        return try await withThrowingTaskGroup(of: (String, String?).self) { group in
+            for document in documents {
+                group.addTask {
+                    let (data, response) = try await session.data(from: document.url)
+                    if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                        throw ScribeException(code: .unknown, message: "Document download failed with status \(http.statusCode)")
+                    }
+                    return (document.documentId, ScribeResultAssembler.base64Content(data))
+                }
+            }
+            var contents: [String: String] = [:]
+            for try await (documentId, content) in group {
+                contents[documentId] = content
+            }
+            return contents
+        }
     }
 
     func getTemplates() async -> NetworkResult<TemplatesResponse> {

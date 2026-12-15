@@ -98,6 +98,10 @@ public extension EkaScribe {
     }
 
     func saveDocumentContent(sessionId: String, documentId: String, markdown: String) async -> Result<Void, Error> {
+        await uploadDocumentBody(sessionId: sessionId, documentId: documentId, body: Data(markdown.utf8).base64EncodedData())
+    }
+
+    internal func uploadDocumentBody(sessionId: String, documentId: String, body: Data) async -> Result<Void, Error> {
         let detail: ScribeDocumentDetail
         switch await saveDocument(sessionId: sessionId, documentId: documentId) {
         case .success(let value): detail = value
@@ -106,7 +110,6 @@ public extension EkaScribe {
         guard let url = detail.presignedURL else {
             return .failure(ScribeDocumentError(statusCode: -1, message: "Document \(documentId) has no edit URL"))
         }
-        let body = Data(markdown.utf8).base64EncodedData()
         do {
             let service = try requireDocumentService()
             do {
@@ -288,7 +291,7 @@ public extension EkaScribe {
             warnings: issues(dto.warnings),
             publish: dto.publish,
             createdAt: ScribeDateParsing.date(from: dto.createdAt),
-            presignedURL: dto.presignedUrl.flatMap(URL.init(string:)),
+            presignedURL: (dto.presignedUrl ?? dto.downloadUrl).flatMap(URL.init(string:)),
             language: dto.lang,
             publishDocumentType: dto.publishDocumentType.flatMap(ScribePublishDocumentType.init(rawValue:))
         )

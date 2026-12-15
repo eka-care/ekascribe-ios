@@ -8,9 +8,8 @@ enum ScribeEndpoint: RequestProvider {
     case initTransaction(sessionId: String, body: InitTransactionRequest)
     case stopTransaction(sessionId: String, body: StopTransactionRequest)
     case commitTransaction(sessionId: String, body: StopTransactionRequest)
-    case getTransactionResult(sessionId: String, templateId: String? = nil)
-    case convertTransactionResult(sessionId: String, templateId: String)
-    case updateSession(sessionId: String, body: [UpdateSessionRequestItem])
+    case getSession(sessionId: String, templateId: String? = nil)
+    case processTemplate(sessionId: String, templateId: String)
     case getTemplates
     case updateTemplates(body: UpdateTemplatesRequest)
     case getUserConfig
@@ -29,12 +28,11 @@ enum ScribeEndpoint: RequestProvider {
             return "/voice/api/v2/transaction/stop/\(sessionId)"
         case .commitTransaction(let sessionId, _):
             return "/voice/api/v2/transaction/commit/\(sessionId)"
-        case .getTransactionResult(let sessionId, _):
-            return "/voice/api/v3/status/\(sessionId)"
-        case .convertTransactionResult(let sessionId, let templateId):
-            return "/voice/api/v1/transaction/\(sessionId)/convert-to-template/\(templateId)"
-        case .updateSession(let sessionId, _):
-            return "/voice/api/v3/status/\(sessionId)"
+        case .getSession(let sessionId, _):
+            return "/voice/v1/sessions/\(sessionId)"
+        case .processTemplate(let sessionId, let templateId):
+            let encodedTemplate = templateId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? templateId
+            return "/voice/v1/sessions/\(sessionId)/process/template/\(encodedTemplate)"
         case .getTemplates:
             return "/voice/api/v1/template"
         case .updateTemplates, .getUserConfig, .updateUserConfig:
@@ -46,12 +44,10 @@ enum ScribeEndpoint: RequestProvider {
 
     var method: HTTPMethod {
         switch self {
-        case .createSession, .endSession, .initTransaction, .stopTransaction, .commitTransaction, .convertTransactionResult:
+        case .createSession, .endSession, .initTransaction, .stopTransaction, .commitTransaction, .processTemplate:
             return .post
-        case .getTransactionResult, .getTemplates, .getUserConfig, .getHistory:
+        case .getSession, .getTemplates, .getUserConfig, .getHistory:
             return .get
-        case .updateSession:
-            return .patch
         case .updateTemplates, .updateUserConfig:
             return .put
         }
@@ -64,10 +60,9 @@ enum ScribeEndpoint: RequestProvider {
         case .initTransaction(_, let body): return body
         case .stopTransaction(_, let body): return body
         case .commitTransaction(_, let body): return body
-        case .updateSession(_, let body): return body
         case .updateTemplates(let body): return body
         case .updateUserConfig(let body): return body
-        case .convertTransactionResult, .getTransactionResult,
+        case .processTemplate, .getSession,
              .getTemplates, .getUserConfig, .getHistory:
             return nil
         }
@@ -75,7 +70,7 @@ enum ScribeEndpoint: RequestProvider {
 
     var queryItems: [String: String] {
         switch self {
-        case .getTransactionResult(_, let templateId):
+        case .getSession(_, let templateId):
             guard let templateId else { return [:] }
             return ["template_id": templateId]
         case .getHistory(let count, let oid):

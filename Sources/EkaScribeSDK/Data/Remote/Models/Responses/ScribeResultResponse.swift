@@ -123,18 +123,45 @@ enum ResultStatus: Decodable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
-        let raw = try container.decode(String.self).lowercased()
-        switch raw {
-        case "in-progress", "in_progress":
+        self.init(raw: try container.decode(String.self))
+    }
+
+    init(raw: String?) {
+        switch raw?.lowercased() {
+        case "in-progress", "in_progress", "processing", "pending":
             self = .inProgress
-        case "success":
+        case "success", "completed":
             self = .success
-        case "failure":
+        case "failure", "failed", "error":
             self = .failure
-        case "partial_success", "partial_completed":
+        case "partial_success", "partial-success", "partial_completed", "partial":
             self = .partialCompleted
         default:
             self = .unknown
         }
+    }
+}
+
+extension ScribeResultResponse.OutputDTO {
+    init(
+        documentId: String?,
+        documentType: String?,
+        errors: [ScribeResultResponse.ResultErrorDTO?]?,
+        name: String?,
+        status: ResultStatus?,
+        templateId: String?,
+        format: String?,
+        value: String?,
+        warnings: [ScribeResultResponse.ResultWarningDTO?]?
+    ) {
+        self.documentId = documentId
+        self.documentType = documentType
+        self.errors = errors
+        self.name = name
+        self.status = status
+        self.templateId = templateId
+        self.type = format
+        self.value = value
+        self.warnings = warnings
     }
 }

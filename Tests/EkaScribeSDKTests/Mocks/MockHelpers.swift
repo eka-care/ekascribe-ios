@@ -325,8 +325,9 @@ final class MockScribeAPIService: ScribeAPIServiceProtocol {
         .success(TemplateConversionResponse(message: nil, status: nil, error: nil), statusCode: 200)
     }
 
-    func updateSession(_ sessionId: String, _ request: [UpdateSessionRequestItem]) async -> NetworkResult<UpdateSessionResponse> {
-        .success(UpdateSessionResponse(message: nil, status: nil, error: nil), statusCode: 200)
+    func getSessionResult(_ sessionId: String) async -> NetworkResult<ScribeResultResponse> {
+        getResultCallCount += 1
+        return getResultResult
     }
 
     func getTemplates() async -> NetworkResult<TemplatesResponse> {

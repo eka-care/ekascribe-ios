@@ -39,6 +39,7 @@ struct SessionDocumentDTO: Decodable {
     let publish: ScribeJSONValue?
     let createdAt: ScribeJSONValue?
     let presignedUrl: String?
+    let downloadUrl: String?
     let lang: String?
     let publishDocumentType: String?
 
@@ -55,6 +56,7 @@ struct SessionDocumentDTO: Decodable {
         case publish
         case createdAt = "created_at"
         case presignedUrl = "presigned_url"
+        case downloadUrl = "download_url"
         case lang
         case publishDocumentType = "publish_document_type"
     }

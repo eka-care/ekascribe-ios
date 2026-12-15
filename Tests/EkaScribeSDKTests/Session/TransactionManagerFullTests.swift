@@ -447,8 +447,8 @@ private final class SequentialMockAPI: ScribeAPIServiceProtocol {
         .success(TemplateConversionResponse(message: nil, status: nil, error: nil), statusCode: 200)
     }
 
-    func updateSession(_ sessionId: String, _ request: [UpdateSessionRequestItem]) async -> NetworkResult<UpdateSessionResponse> {
-        .success(UpdateSessionResponse(message: nil, status: nil, error: nil), statusCode: 200)
+    func getSessionResult(_ sessionId: String) async -> NetworkResult<ScribeResultResponse> {
+        await getTransactionResult(sessionId, templateId: nil)
     }
 
     func getTemplates() async -> NetworkResult<TemplatesResponse> {

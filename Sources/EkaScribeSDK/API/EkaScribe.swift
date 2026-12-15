@@ -351,7 +351,7 @@ public final class EkaScribe: @unchecked Sendable {
             return .failure(error)
         }
 
-        switch await api.getTransactionResult(sessionId, templateId: nil) {
+        switch await api.getSessionResult(sessionId) {
         case .success(let response, _):
             return .success(SessionManager.mapToSessionResult(sessionId: sessionId, response))
         case .serverError(_, let message, _):
@@ -404,22 +404,13 @@ public final class EkaScribe: @unchecked Sendable {
     }
 
     public func updateSessionResult(_ sessionId: String, updatedData: [SessionData]) async -> Result<Bool, Error> {
-        let api: ScribeAPIServiceProtocol
-        do {
-            api = try requireAPI()
-        } catch {
-            return .failure(error)
+        for item in updatedData {
+            let body = Data(item.data.utf8)
+            if case .failure(let error) = await uploadDocumentBody(sessionId: sessionId, documentId: item.documentId, body: body) {
+                return .failure(error)
+            }
         }
-
-        let request = updatedData.map { UpdateSessionRequestItem(data: $0.data, documentId: $0.documentId) }
-        switch await api.updateSession(sessionId, request) {
-        case .success:
-            return .success(true)
-        case .serverError(_, let message, _):
-            return .failure(ScribeException(code: .unknown, message: message))
-        case .networkError(let error), .unknownError(let error):
-            return .failure(error)
-        }
+        return .success(true)
     }
 
     public func getTemplates() async -> Result<[TemplateItem], Error> {
@@ -549,6 +540,9 @@ public final class EkaScribe: @unchecked Sendable {
                     }
                 )
             } ?? []
+
+        case .serverError(404, _, _):
+            return []
 
         case .serverError(_, let message, _):
             throw ScribeException(code: .unknown, message: message)
