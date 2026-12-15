@@ -197,6 +197,7 @@ final class SessionManager: @unchecked Sendable {
     }
 
     func pause() {
+        logger.info("SessionManager", "pause requested session=\(activeSessionId ?? "nil") state=\(currentState.rawValue)")
         guard currentState == .recording else { return }
         pipeline?.pause()
         pauseClock()
@@ -208,6 +209,7 @@ final class SessionManager: @unchecked Sendable {
     }
 
     func resume() {
+        logger.info("SessionManager", "resume requested session=\(activeSessionId ?? "nil") state=\(currentState.rawValue)")
         guard currentState == .paused else { return }
         pipeline?.resume()
         resumeClock()
@@ -219,6 +221,7 @@ final class SessionManager: @unchecked Sendable {
     }
 
     func stop() {
+        logger.info("SessionManager", "stop requested session=\(activeSessionId ?? "nil") state=\(currentState.rawValue)")
         guard [.recording, .paused].contains(currentState) else { return }
         stopMonitor()
         transition(to: .stopping)
@@ -391,6 +394,7 @@ final class SessionManager: @unchecked Sendable {
     }
 
     private func queueForSync(sessionId: String, fullAudio: FullAudioResult?) async {
+        logger.info("SessionManager", "queue for sync session=\(sessionId) recordedMs=\(recordedDurationMs) fullAudio=\(fullAudio != nil)")
         let seconds = recordedDurationMs / 1000
         await dataManager.updateOfflinePayload(sessionId) { payload in
             payload.awaitingSync = true
@@ -416,6 +420,7 @@ final class SessionManager: @unchecked Sendable {
     }
 
     private func reconnect(sessionId: String, folderName: String) {
+        logger.info("SessionManager", "network back, reconnecting session=\(sessionId)")
         let sessionConfig: SessionConfig? = offlineLock.withLock {
             guard isOfflineSession, !isReconnecting, activeSessionId == sessionId,
                   [.recording, .paused].contains(currentState),
@@ -454,6 +459,7 @@ final class SessionManager: @unchecked Sendable {
     }
 
     private func completeWithAvailableOutput(sessionId: String, transcript: SessionResult) async {
+        logger.info("SessionManager", "completing with transcript only session=\(sessionId) templates=\(transcript.templates.count)")
         let result: SessionResult
         if case .success(let output) = await EkaScribe.shared.getSessionOutput(sessionId), !output.templates.isEmpty {
             result = output
@@ -465,6 +471,7 @@ final class SessionManager: @unchecked Sendable {
     }
 
     func cancel() {
+        logger.info("SessionManager", "cancel requested session=\(activeSessionId ?? "nil") state=\(currentState.rawValue)")
         guard [.recording, .paused].contains(currentState) else { return }
         let sessionId = activeSessionId
 
@@ -499,6 +506,7 @@ final class SessionManager: @unchecked Sendable {
             return
         }
 
+        logger.info("SessionManager", "state \(stateSubject.value.rawValue) -> \(newState.rawValue) session=\(activeSessionId ?? "nil")")
         stateSubject.send(newState)
 
         if let sessionId = activeSessionId {
@@ -526,6 +534,7 @@ final class SessionManager: @unchecked Sendable {
     }
 
     private func handleError(sessionId: String, code: ErrorCode, message: String) {
+        logger.error("SessionManager", "session failed session=\(sessionId) code=\(code) message=\(message)")
         transition(to: .error)
         let error = ScribeError(code: code, message: message)
         delegate?.scribe(EkaScribe.shared, didFailWithError: error)
@@ -555,6 +564,7 @@ final class SessionManager: @unchecked Sendable {
     }
 
     private func raise(_ alert: ScribeRecordingAlert) {
+        logger.info("SessionManager", "recording alert \(alert.rawValue) session=\(activeSessionId ?? "nil")")
         guard let sessionId = activeSessionId else { return }
         eventEmitter?.emit(.recordingAlert, .info, "Recording alert: \(alert.rawValue)", ["alert": alert.rawValue])
         delegate?.scribe(EkaScribe.shared, didRaiseAlert: alert, sessionId: sessionId)
@@ -656,6 +666,7 @@ final class SessionManager: @unchecked Sendable {
     }
 
     func uploadFullAudio(_ result: FullAudioResult) async {
+        logger.info("SessionManager", "upload full audio file=\(URL(fileURLWithPath: result.filePath).lastPathComponent)")
         let file = URL(fileURLWithPath: result.filePath)
         let format = EncodedChunk.AudioFormat.from(filePath: result.filePath)
         let metadata = UploadMetadata(

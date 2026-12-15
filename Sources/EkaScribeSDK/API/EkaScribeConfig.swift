@@ -13,6 +13,7 @@ public struct EkaScribeConfig {
     public let stillRecordingAnswerSec: Int
     public let maxRecordingSec: Int
     public let lowBatteryLevel: Float
+    public let logHandler: ScribeLogHandler?
 
     var baseURL: String { environment.baseURL }
     var credentialsURL: String { environment.credentialsURL }
@@ -39,8 +40,10 @@ public struct EkaScribeConfig {
         stillRecordingPromptSec: Int = 3600,
         stillRecordingAnswerSec: Int = 300,
         maxRecordingSec: Int = 7200,
-        lowBatteryLevel: Float = 0.1
+        lowBatteryLevel: Float = 0.1,
+        logHandler: ScribeLogHandler? = nil
     ) {
+        self.logHandler = logHandler
         self.stillRecordingPromptSec = stillRecordingPromptSec
         self.stillRecordingAnswerSec = stillRecordingAnswerSec
         self.maxRecordingSec = maxRecordingSec

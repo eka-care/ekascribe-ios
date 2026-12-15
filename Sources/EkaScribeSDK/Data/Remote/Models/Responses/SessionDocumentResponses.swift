@@ -24,6 +24,18 @@ struct SessionDetailsDTO: Decodable {
         case inputLanguage = "input_language"
         case documents
     }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessionId = c.flexibleString(.sessionId)
+        status = c.flexibleString(.status)
+        userStatus = c.flexibleString(.userStatus)
+        createdAt = try? c.decodeIfPresent(ScribeJSONValue.self, forKey: .createdAt)
+        patientDetails = try? c.decodeIfPresent(ScribeJSONValue.self, forKey: .patientDetails)
+        audioMatrix = try? c.decodeIfPresent(ScribeJSONValue.self, forKey: .audioMatrix)
+        inputLanguage = try? c.decodeIfPresent([String].self, forKey: .inputLanguage)
+        documents = try? c.decodeIfPresent([SessionDocumentDTO].self, forKey: .documents)
+    }
 }
 
 struct SessionDocumentDTO: Decodable {
@@ -60,11 +72,57 @@ struct SessionDocumentDTO: Decodable {
         case lang
         case publishDocumentType = "publish_document_type"
     }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        documentId = c.flexibleString(.documentId)
+        sessionId = c.flexibleString(.sessionId)
+        templateId = c.flexibleString(.templateId)
+        documentName = c.flexibleString(.documentName)
+        documentType = c.flexibleString(.documentType)
+        type = c.flexibleString(.type)
+        status = c.flexibleString(.status)
+        errors = try? c.decodeIfPresent([DocumentIssueDTO?].self, forKey: .errors)
+        warnings = try? c.decodeIfPresent([DocumentIssueDTO?].self, forKey: .warnings)
+        publish = try? c.decodeIfPresent(ScribeJSONValue.self, forKey: .publish)
+        createdAt = try? c.decodeIfPresent(ScribeJSONValue.self, forKey: .createdAt)
+        presignedUrl = c.flexibleString(.presignedUrl)
+        downloadUrl = c.flexibleString(.downloadUrl)
+        lang = c.flexibleString(.lang)
+        publishDocumentType = c.flexibleString(.publishDocumentType)
+    }
 }
 
 struct DocumentIssueDTO: Decodable {
     let code: String?
     let msg: String?
+
+    enum CodingKeys: String, CodingKey {
+        case code
+        case msg
+        case message
+    }
+
+    init(from decoder: Decoder) throws {
+        if let text = try? decoder.singleValueContainer().decode(String.self) {
+            code = nil
+            msg = text
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = c.flexibleString(.code)
+        msg = c.flexibleString(.msg) ?? c.flexibleString(.message)
+    }
+}
+
+extension KeyedDecodingContainer {
+    func flexibleString(_ key: Key) -> String? {
+        if let value = try? decodeIfPresent(String.self, forKey: key) { return value }
+        if let value = try? decodeIfPresent(Int.self, forKey: key) { return String(value) }
+        if let value = try? decodeIfPresent(Double.self, forKey: key) { return String(value) }
+        if let value = try? decodeIfPresent(Bool.self, forKey: key) { return String(value) }
+        return nil
+    }
 }
 
 struct DocumentResponse: Decodable {

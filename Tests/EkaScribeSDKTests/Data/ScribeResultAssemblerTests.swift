@@ -45,6 +45,33 @@ final class ScribeResultAssemblerTests: XCTestCase {
         XCTAssertEqual(result.templates.last?.sections.first?.value, "hello")
     }
 
+    func testDropsCustomCopyOfIntegrationTemplate() throws {
+        let duplicate = """
+        {"data": {"documents": [
+          {"document_id": "d-custom", "document_type": "custom", "template_id": "eka_emr_template", "status": "success"},
+          {"document_id": "d-int", "document_type": "integration", "template_id": "eka_emr_template", "status": "success"}
+        ]}}
+        """
+        let response = ScribeResultAssembler.build(try details(duplicate), contents: [:])
+        XCTAssertEqual(response.data?.templateResults?.custom?.count, 0)
+        XCTAssertEqual(response.data?.templateResults?.integration?.first??.documentId, "d-int")
+    }
+
+    func testDecodesDocumentsWithUnexpectedFieldTypes() throws {
+        let odd = """
+        {"data": {"status": "processed", "audio_matrix": {}, "documents": [
+          {"document_id": 42, "document_type": "transcript", "status": "failure", "errors": [{"code": 1001, "msg": "No speech detected"}], "presigned_url": null},
+          {"document_id": "d2", "document_type": "custom", "status": "failure", "errors": ["Template failed"]}
+        ]}}
+        """
+        let parsed = try details(odd)
+        XCTAssertEqual(parsed.documents?.map(\.documentId), ["42", "d2"])
+        var response = ScribeResultAssembler.build(parsed, contents: [:])
+        response.sessionStatus = "failed"
+        XCTAssertTrue(response.hasFailed)
+        XCTAssertEqual(response.firstErrorMessage, "No speech detected")
+    }
+
     func testBase64ContentKeepsEncodedTextAndEncodesPlainText() {
         let encoded = Data("note".utf8).base64EncodedString()
         XCTAssertEqual(ScribeResultAssembler.base64Content(Data((encoded + "\n").utf8)), encoded)

@@ -21,8 +21,14 @@ enum ScribeResultAssembler {
             (ScribeDateParsing.date(from: $0.createdAt) ?? .distantPast) < (ScribeDateParsing.date(from: $1.createdAt) ?? .distantPast)
         }
 
+        let integrationTemplates = Set(documents.filter { category(of: $0) == "integration" }.compactMap(\.templateId))
+
         for document in documents {
             let kind = category(of: document)
+            if kind != "integration", kind != "transcript", let templateId = document.templateId,
+               integrationTemplates.contains(templateId) {
+                continue
+            }
             let format = document.documentType == nil ? nil : document.type
             let status = ResultStatus(raw: document.status)
             let value = document.documentId.flatMap { contents[$0] }

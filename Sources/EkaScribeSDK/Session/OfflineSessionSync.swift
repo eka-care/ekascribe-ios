@@ -68,6 +68,7 @@ final class OfflineSessionSync: @unchecked Sendable {
     }
 
     func syncPending() {
+        logger.info("OfflineSync", "sync pending requested connected=\(networkMonitor.isConnected)")
         let shouldStart: Bool = lock.withLock {
             if isRunning {
                 runAgain = true
@@ -165,6 +166,7 @@ final class OfflineSessionSync: @unchecked Sendable {
     }
 
     private func runPass() async {
+        logger.debug("OfflineSync", "sync pass start")
         await expireStaleSessions()
         for (record, payload) in await pendingRecords() where payload.awaitingSync {
             guard networkMonitor.isConnected else { return }
@@ -176,6 +178,7 @@ final class OfflineSessionSync: @unchecked Sendable {
     }
 
     private func sync(_ record: SessionRecord, payload: OfflineSessionPayload) async -> Outcome {
+        logger.info("OfflineSync", "sync session=\(record.sessionId) stage=\(record.uploadStage)")
         let sessionId = record.sessionId
         let emitter = SessionEventEmitter(delegate: delegate, scribe: EkaScribe.shared, sessionId: sessionId)
         emitter.emit(.sessionSyncStarted, .info, "Syncing session saved on device")
@@ -262,6 +265,7 @@ final class OfflineSessionSync: @unchecked Sendable {
     }
 
     private func markSettled(_ sessionId: String) async {
+        logger.info("OfflineSync", "settled session=\(sessionId)")
         await dataManager.updateOfflinePayload(sessionId) { payload in
             payload.awaitingSync = false
             payload.syncError = nil
@@ -278,6 +282,7 @@ final class OfflineSessionSync: @unchecked Sendable {
     }
 
     private func fail(_ sessionId: String, emitter: SessionEventEmitter, code: ErrorCode, message: String) async -> Outcome {
+        logger.error("OfflineSync", "sync failed session=\(sessionId) code=\(code) message=\(message)")
         await dataManager.updateOfflinePayload(sessionId) { payload in
             payload.awaitingSync = false
             payload.syncError = message

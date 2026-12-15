@@ -34,6 +34,7 @@ final class TransactionManager: TransactionManaging {
     }
 
     func initTransaction(sessionId: String, sessionConfig: SessionConfig, folderName: String) async -> TransactionResult {
+        logger.info("Txn", "create session=\(sessionId) templates=\(sessionConfig.outputTemplates?.compactMap(\.templateId) ?? []) model=\(sessionConfig.modelType) folder=\(folderName)")
         let request = CreateSessionRequest(
             sessionId: sessionId,
             templates: sessionConfig.outputTemplates?.compactMap(\.templateId) ?? [],
@@ -82,6 +83,7 @@ final class TransactionManager: TransactionManaging {
     }
 
     func stopTransaction(sessionId: String) async -> TransactionResult {
+        logger.info("Txn", "end session=\(sessionId)")
         let allChunks = (try? await dataManager.getAllChunks(sessionId: sessionId)) ?? []
         let uploaded = allChunks.filter { $0.uploadState == UploadState.success.rawValue }.count
         let request = EndSessionRequest(audioFilesSent: allChunks.count, audioFilesUploaded: uploaded)
@@ -115,6 +117,7 @@ final class TransactionManager: TransactionManaging {
     }
 
     func commitTransaction(sessionId: String) async -> TransactionResult {
+        logger.info("Txn", "commit session=\(sessionId)")
         if let session = try? await dataManager.getSession(sessionId),
            session.uploadStage != TransactionStage.commit.rawValue {
             return .success()
@@ -160,6 +163,7 @@ final class TransactionManager: TransactionManaging {
             switch await apiService.getTransactionResult(sessionId, templateId: templateId) {
             case .success(let response, let statusCode):
                 if statusCode == 202 {
+                    logger.debug("Txn", "poll session=\(sessionId) template=\(templateId ?? "all") still processing")
                     try? await Task.sleep(nanoseconds: UInt64(pollDelayMs) * 1_000_000)
                     continue
                 }
@@ -169,14 +173,17 @@ final class TransactionManager: TransactionManaging {
                     + (templateResults?.custom?.compactMap { $0?.status } ?? [])
                     + (templateResults?.integration?.compactMap { $0?.status } ?? [])
 
+                logger.debug("Txn", "poll session=\(sessionId) template=\(templateId ?? "all") http=\(statusCode) statuses=\(statuses)")
                 if statuses.contains(where: { successStates.contains($0) }) {
                     try? await dataManager.updateUploadStage(sessionId, TransactionStage.completed.rawValue)
                     return .success(result: response)
                 }
 
-                if !statuses.isEmpty && statuses.allSatisfy({ failureStates.contains($0) }) {
+                if response.hasFailed || (!statuses.isEmpty && statuses.allSatisfy({ failureStates.contains($0) })) {
+                    let message = response.firstErrorMessage ?? "Notes couldn't be generated for this recording."
+                    logger.warn("Txn", "poll session=\(sessionId) failed on server status=\(response.sessionStatus ?? "nil") message=\(message)")
                     try? await dataManager.updateUploadStage(sessionId, TransactionStage.failure.rawValue)
-                    return .failed(error: "Transcription processing failed")
+                    return .failed(error: message)
                 }
 
                 try? await Task.sleep(nanoseconds: UInt64(pollDelayMs) * 1_000_000)
@@ -203,6 +210,7 @@ final class TransactionManager: TransactionManaging {
     }
 
     func retryFailedUploads(sessionId: String, onChunkEvent: ((SessionEventName, EventType, String, [String: String]) -> Void)? = nil) async -> Bool {
+        logger.info("Txn", "retry failed uploads session=\(sessionId)")
         await chunkUploader.clearCache()
 
         guard networkMonitor.isConnected else {
@@ -303,6 +311,7 @@ final class TransactionManager: TransactionManaging {
     }
 
     func checkAndProgress(sessionId: String, sessionConfig: SessionConfig? = nil, force: Bool = false) async -> TransactionResult {
+        logger.info("Txn", "check and progress session=\(sessionId) force=\(force) hasConfig=\(sessionConfig != nil)")
         guard let session = try? await dataManager.getSession(sessionId) else {
             return .error(message: "Session not found")
         }

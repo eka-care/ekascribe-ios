@@ -102,12 +102,16 @@ public extension EkaScribe {
     }
 
     internal func uploadDocumentBody(sessionId: String, documentId: String, body: Data) async -> Result<Void, Error> {
+        logger.debug("Documents", "upload start session=\(sessionId) document=\(documentId) bytes=\(body.count)")
         let detail: ScribeDocumentDetail
         switch await saveDocument(sessionId: sessionId, documentId: documentId) {
         case .success(let value): detail = value
-        case .failure(let error): return .failure(error)
+        case .failure(let error):
+            logger.warn("Documents", "upload could not get edit URL document=\(documentId)", error)
+            return .failure(error)
         }
         guard let url = detail.presignedURL else {
+            logger.warn("Documents", "upload has no edit URL document=\(documentId)", nil)
             return .failure(ScribeDocumentError(statusCode: -1, message: "Document \(documentId) has no edit URL"))
         }
         do {
@@ -115,12 +119,15 @@ public extension EkaScribe {
             do {
                 try await service.upload(body, to: url)
             } catch {
+                logger.warn("Documents", "upload failed, retrying with a fresh URL document=\(documentId)", error)
                 guard case .success(let fresh) = await saveDocument(sessionId: sessionId, documentId: documentId),
                       let freshURL = fresh.presignedURL else { throw error }
                 try await service.upload(body, to: freshURL)
             }
+            logger.debug("Documents", "upload done document=\(documentId)")
             return .success(())
         } catch {
+            logger.warn("Documents", "upload failed document=\(documentId)", error)
             return .failure(error)
         }
     }

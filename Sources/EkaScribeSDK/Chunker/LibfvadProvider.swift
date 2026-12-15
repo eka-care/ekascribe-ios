@@ -60,7 +60,7 @@ final class LibfvadProvider: VadProvider {
 
         let isSpeech = totalSubFrames > 0 && speechFrames > totalSubFrames / 2
         let confidence = totalSubFrames > 0 ? Float(speechFrames) / Float(totalSubFrames) : 0
-        logger.error("VAD", "isSpeech: \(isSpeech), confidence: \(confidence)")
+        logger.debug("VAD-Frame", "isSpeech: \(isSpeech), confidence: \(confidence)")
         return VadResult(isSpeech: isSpeech, confidence: confidence)
     }
 

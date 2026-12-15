@@ -18,13 +18,16 @@ public final class EkaScribe: @unchecked Sendable {
     private var isInitialized = false
     private var config: EkaScribeConfig?
     private var cancellables: Set<AnyCancellable> = []
+    internal private(set) var logger: Logger = NoOpLogger()
 
     @Published public private(set) var analyserState: AnalyserState = .idle
 
     public var prepareSyncedSession: (@Sendable (String) async -> Void)?
 
     public func initialize(config: EkaScribeConfig, delegate: EkaScribeDelegate) throws {
-        let logger: Logger = config.debugMode ? DefaultLogger() : NoOpLogger()
+        let consoleLogger: Logger = config.debugMode ? DefaultLogger() : NoOpLogger()
+        let logger: Logger = config.logHandler.map { ForwardingLogger(base: consoleLogger, handler: $0) } ?? consoleLogger
+        self.logger = logger
         let timeProvider = DefaultTimeProvider()
 
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -48,7 +51,7 @@ public final class EkaScribe: @unchecked Sendable {
             refreshTokenPath: config.refreshTokenPath,
             logger: logger
         )
-        let apiService = ScribeAPIService(networkClient: networkClient)
+        let apiService = ScribeAPIService(networkClient: networkClient, logger: logger)
 
         let networkMonitor = NetworkMonitor()
 
@@ -351,9 +354,12 @@ public final class EkaScribe: @unchecked Sendable {
             return .failure(error)
         }
 
+        logger.debug("Result", "getSessionOutput start session=\(sessionId)")
         switch await api.getSessionResult(sessionId) {
         case .success(let response, _):
-            return .success(SessionManager.mapToSessionResult(sessionId: sessionId, response))
+            let result = SessionManager.mapToSessionResult(sessionId: sessionId, response)
+            logger.debug("Result", "getSessionOutput done session=\(sessionId) templates=\(result.templates.map { "\($0.templateId ?? "nil"):\(($0.rawOutput ?? "").isEmpty ? "empty" : "content")" })")
+            return .success(result)
         case .serverError(_, let message, _):
             return .failure(ScribeException(code: .transcriptionFailed, message: message))
         case .networkError(let error), .unknownError(let error):
@@ -393,10 +399,13 @@ public final class EkaScribe: @unchecked Sendable {
             return .failure(error)
         }
 
+        logger.debug("Result", "processTemplate start session=\(sessionId) template=\(templateId)")
         switch await api.convertTransactionResult(sessionId, templateId: templateId) {
-        case .success:
+        case .success(_, let statusCode):
+            logger.debug("Result", "processTemplate accepted session=\(sessionId) template=\(templateId) status=\(statusCode)")
             return .success(true)
-        case .serverError(_, let message, _):
+        case .serverError(let statusCode, let message, _):
+            logger.warn("Result", "processTemplate failed session=\(sessionId) template=\(templateId) status=\(statusCode) message=\(message)", nil)
             return .failure(ScribeException(code: .unknown, message: message))
         case .networkError(let error), .unknownError(let error):
             return .failure(error)
@@ -406,10 +415,13 @@ public final class EkaScribe: @unchecked Sendable {
     public func updateSessionResult(_ sessionId: String, updatedData: [SessionData]) async -> Result<Bool, Error> {
         for item in updatedData {
             let body = Data(item.data.utf8)
+            logger.debug("Result", "updateSessionResult session=\(sessionId) template=\(item.templateId) document=\(item.documentId) bytes=\(body.count)")
             if case .failure(let error) = await uploadDocumentBody(sessionId: sessionId, documentId: item.documentId, body: body) {
+                logger.warn("Result", "updateSessionResult failed session=\(sessionId) document=\(item.documentId)", error)
                 return .failure(error)
             }
         }
+        logger.debug("Result", "updateSessionResult saved session=\(sessionId) documents=\(updatedData.count)")
         return .success(true)
     }
 
@@ -515,8 +527,10 @@ public final class EkaScribe: @unchecked Sendable {
 
     public func getHistory(count: Int? = nil, oid: String? = nil) async throws -> [ScribeHistoryItem] {
         let apiService = try requireAPI()
+        logger.debug("History", "getHistory start count=\(count.map(String.init) ?? "nil") oid=\(oid ?? "nil")")
         switch await apiService.getHistory(count: count, oid: oid) {
         case .success(let response, _):
+            logger.debug("History", "getHistory done items=\(response.data?.count ?? 0) statuses=\(response.data?.map { "\($0.txnId ?? "nil"):\($0.processingStatus ?? "nil")" } ?? [])")
             return response.data?.map { item in
                 ScribeHistoryItem(
                     bId: item.bId,
@@ -542,6 +556,7 @@ public final class EkaScribe: @unchecked Sendable {
             } ?? []
 
         case .serverError(404, _, _):
+            logger.debug("History", "getHistory 404, no sessions")
             return []
 
         case .serverError(_, let message, _):

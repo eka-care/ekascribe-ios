@@ -2,6 +2,19 @@ import Foundation
 
 struct ScribeResultResponse: Decodable {
     let data: ResultData?
+    var sessionStatus: String? = nil
+
+    var hasFailed: Bool {
+        ["failed", "failure", "error", "system_failure", "request_failure"].contains(sessionStatus?.lowercased() ?? "")
+    }
+
+    var firstErrorMessage: String? {
+        let results = data?.templateResults
+        let messages = (results?.transcript?.compactMap { $0 }.flatMap { $0.errors ?? [] } ?? [])
+            + (results?.custom?.compactMap { $0 }.flatMap { $0.errors ?? [] } ?? [])
+            + (results?.integration?.compactMap { $0 }.flatMap { $0.errors ?? [] } ?? [])
+        return messages.compactMap { $0?.msg }.first { !$0.isEmpty }
+    }
 
     struct ResultData: Decodable {
         let audioMatrix: AudioMatrixDTO?
