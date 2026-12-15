@@ -74,6 +74,16 @@ final class DefaultDataManager: DataManager {
         }
     }
 
+    func updateSessionPayload(_ sessionId: String, _ payload: String?) async throws {
+        let now = timeProvider.nowMillis()
+        try await database.dbPool.write { db in
+            try db.execute(
+                sql: "UPDATE scribe_session SET metadata = ?, updatedAt = ? WHERE sessionId = ?",
+                arguments: [payload, now, sessionId]
+            )
+        }
+    }
+
     func updateStageAndBid(_ sessionId: String, _ stage: String, _ bid: String) async throws {
         let now = timeProvider.nowMillis()
         try await database.dbPool.write { db in

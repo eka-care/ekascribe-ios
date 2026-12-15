@@ -11,16 +11,23 @@ public final class EkaScribe: @unchecked Sendable {
     private var dataManager: DataManager?
     private var networkClient: ScribeNetworkClient?
     private var apiService: ScribeAPIServiceProtocol?
+    var documentService: ScribeDocumentServiceProtocol?
     private var modelDownloader: ModelDownloader?
     private var networkMonitor: NetworkMonitor?
+    private var offlineSync: OfflineSessionSync?
     private var isInitialized = false
     private var config: EkaScribeConfig?
     private var cancellables: Set<AnyCancellable> = []
+    internal private(set) var logger: Logger = NoOpLogger()
 
     @Published public private(set) var analyserState: AnalyserState = .idle
 
+    public var prepareSyncedSession: (@Sendable (String) async -> Void)?
+
     public func initialize(config: EkaScribeConfig, delegate: EkaScribeDelegate) throws {
-        let logger: Logger = config.debugMode ? DefaultLogger() : NoOpLogger()
+        let consoleLogger: Logger = config.debugMode ? DefaultLogger() : NoOpLogger()
+        let logger: Logger = config.logHandler.map { ForwardingLogger(base: consoleLogger, handler: $0) } ?? consoleLogger
+        self.logger = logger
         let timeProvider = DefaultTimeProvider()
 
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -44,7 +51,7 @@ public final class EkaScribe: @unchecked Sendable {
             refreshTokenPath: config.refreshTokenPath,
             logger: logger
         )
-        let apiService = ScribeAPIService(networkClient: networkClient)
+        let apiService = ScribeAPIService(networkClient: networkClient, logger: logger)
 
         let networkMonitor = NetworkMonitor()
 
@@ -98,9 +105,20 @@ public final class EkaScribe: @unchecked Sendable {
             transactionManager: transactionManager,
             chunkUploader: chunkUploader,
             timeProvider: timeProvider,
-            logger: logger
+            logger: logger,
+            networkMonitor: networkMonitor
         )
         sessionManager.setDelegate(delegate)
+
+        let offlineSync = OfflineSessionSync(
+            dataManager: dataManager,
+            transactionManager: transactionManager,
+            chunkUploader: chunkUploader,
+            networkMonitor: networkMonitor,
+            logger: logger,
+            delegate: delegate,
+            activeSessionId: { [weak sessionManager] in sessionManager?.activeId }
+        )
 
         self.config = config
         self.networkMonitor = networkMonitor
@@ -109,8 +127,11 @@ public final class EkaScribe: @unchecked Sendable {
         self.dataManager = dataManager
         self.networkClient = networkClient
         self.apiService = apiService
+        self.documentService = ScribeDocumentService(networkClient: networkClient)
         self.modelDownloader = downloader
+        self.offlineSync = offlineSync
         self.isInitialized = true
+        offlineSync.start()
 
         downloader.$state
             .sink { [weak self] state in
@@ -153,6 +174,134 @@ public final class EkaScribe: @unchecked Sendable {
 
     public func isRecording() -> Bool {
         sessionManager?.currentState == .recording
+    }
+
+    public var recordedDurationMs: Int {
+        sessionManager?.recordedDurationMs ?? 0
+    }
+
+    public func confirmStillRecording() {
+        sessionManager?.confirmStillRecording()
+    }
+
+    public func getUnfinishedSessions(within interval: TimeInterval = 24 * 60 * 60) async -> [ScribeUnfinishedSession] {
+        guard let dataManager = try? requireDM(), let records = try? await dataManager.getAllSessions() else { return [] }
+        let activeId = sessionManager?.activeId
+        let cutoff = Int((Date().timeIntervalSince1970 - interval) * 1000)
+        let unfinishedStates: Set<String> = [SessionState.recording.rawValue, SessionState.paused.rawValue, SessionState.stopping.rawValue]
+        let recoverableStages: Set<String> = [TransactionStage.initialize.rawValue, TransactionStage.stop.rawValue]
+        var result: [ScribeUnfinishedSession] = []
+        for record in records where record.sessionId != activeId
+            && record.createdAt >= cutoff
+            && unfinishedStates.contains(record.state)
+            && recoverableStages.contains(record.uploadStage)
+            && OfflineSessionPayload.decode(record.metadata).map({ $0.awaitingSync || $0.stopInFlight == true }) != true {
+            let chunks = (try? await dataManager.getAllChunks(sessionId: record.sessionId)) ?? []
+            guard !chunks.isEmpty else { continue }
+            let patient = SessionPatientMetadata.decode(record.sessionMetadata)
+            result.append(ScribeUnfinishedSession(
+                sessionId: record.sessionId,
+                createdAt: Date(timeIntervalSince1970: TimeInterval(record.createdAt) / 1000),
+                recordedMs: chunks.reduce(0) { $0 + $1.durationMs },
+                patientName: patient?.name,
+                patientId: patient?.patientId,
+                visitId: patient?.visitId
+            ))
+        }
+        return result.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    public func recoverSession(_ sessionId: String) async -> Result<SessionResult, Error> {
+        do {
+            let dataManager = try requireDM()
+            let transactionManager = try requireTxnManager()
+            if networkMonitor?.isConnected == false {
+                await queueForSync(sessionId)
+                return .failure(ScribeError(code: .networkUnavailable, message: "Saved on this device until the network is back"))
+            }
+            try? await dataManager.updateSessionState(sessionId, SessionState.processing.rawValue)
+            let progress = await transactionManager.checkAndProgress(sessionId: sessionId, force: true)
+            if case .error(let message, let code) = progress {
+                try? await dataManager.updateSessionState(sessionId, SessionState.error.rawValue)
+                return .failure(ScribeException(code: code ?? .unknown, message: message))
+            }
+            return await getSessionOutput(sessionId)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    public func getPendingSyncSessions() async -> [ScribePendingSession] {
+        guard let offlineSync, let dataManager = try? requireDM() else { return [] }
+        let syncingId = offlineSync.currentSyncingId
+        var result: [ScribePendingSession] = []
+        for (record, payload) in await offlineSync.pendingRecords() {
+            let chunks = (try? await dataManager.getAllChunks(sessionId: record.sessionId)) ?? []
+            let patient = payload.patient
+            result.append(ScribePendingSession(
+                sessionId: record.sessionId,
+                createdAt: Date(timeIntervalSince1970: TimeInterval(record.createdAt) / 1000),
+                recordedMs: payload.audioDurationSec.map { $0 * 1000 } ?? chunks.reduce(0) { $0 + $1.durationMs },
+                patientName: patient?.name,
+                patientId: patient?.patientId,
+                visitId: patient?.visitId,
+                isSyncing: record.sessionId == syncingId,
+                failureMessage: payload.syncError
+            ))
+        }
+        return result.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    public func syncPendingSessions() {
+        offlineSync?.syncPending()
+    }
+
+    public func syncPendingSessionsAndWait() async {
+        await offlineSync?.syncPendingAndWait()
+    }
+
+    public func hasPendingSync() async -> Bool {
+        await offlineSync?.hasPendingSync() ?? false
+    }
+
+    public func retrySync(_ sessionId: String) async {
+        guard let dataManager = try? requireDM() else { return }
+        await dataManager.updateOfflinePayload(sessionId) { payload in
+            payload.awaitingSync = true
+            payload.syncError = nil
+        }
+        offlineSync?.syncPending()
+    }
+
+    private func queueForSync(_ sessionId: String) async {
+        guard let dataManager = try? requireDM() else { return }
+        await dataManager.updateOfflinePayload(sessionId) { payload in
+            payload.awaitingSync = true
+            payload.syncError = nil
+        }
+        try? await dataManager.updateSessionState(sessionId, SessionState.completed.rawValue)
+    }
+
+    public func discardUnfinishedSession(_ sessionId: String) async {
+        guard let dataManager = try? requireDM() else { return }
+        let payload = await dataManager.offlinePayload(sessionId)
+        let neverReachedServer = (try? await dataManager.getSession(sessionId))?.uploadStage == TransactionStage.initialize.rawValue
+        try? await dataManager.updateUploadStage(sessionId, TransactionStage.cancelled.rawValue)
+        try? await dataManager.updateSessionState(sessionId, SessionState.idle.rawValue)
+        await dataManager.updateOfflinePayload(sessionId) { payload in
+            payload.awaitingSync = false
+            payload.syncError = nil
+        }
+        for chunk in (try? await dataManager.getAllChunks(sessionId: sessionId)) ?? [] {
+            try? FileManager.default.removeItem(atPath: chunk.filePath)
+        }
+        if let path = payload?.fullAudioPath {
+            try? FileManager.default.removeItem(atPath: path)
+        }
+        if !neverReachedServer {
+            _ = await deleteSession(sessionId)
+        }
+        try? await dataManager.deleteSession(sessionId)
     }
 
     public func getSessionState() throws -> AnyPublisher<SessionState, Never> {
@@ -205,9 +354,12 @@ public final class EkaScribe: @unchecked Sendable {
             return .failure(error)
         }
 
-        switch await api.getTransactionResult(sessionId, templateId: nil) {
+        logger.debug("Result", "getSessionOutput start session=\(sessionId)")
+        switch await api.getSessionResult(sessionId) {
         case .success(let response, _):
-            return .success(SessionManager.mapToSessionResult(sessionId: sessionId, response))
+            let result = SessionManager.mapToSessionResult(sessionId: sessionId, response)
+            logger.debug("Result", "getSessionOutput done session=\(sessionId) templates=\(result.templates.map { "\($0.templateId ?? "nil"):\(($0.rawOutput ?? "").isEmpty ? "empty" : "content")" })")
+            return .success(result)
         case .serverError(_, let message, _):
             return .failure(ScribeException(code: .transcriptionFailed, message: message))
         case .networkError(let error), .unknownError(let error):
@@ -247,10 +399,13 @@ public final class EkaScribe: @unchecked Sendable {
             return .failure(error)
         }
 
+        logger.debug("Result", "processTemplate start session=\(sessionId) template=\(templateId)")
         switch await api.convertTransactionResult(sessionId, templateId: templateId) {
-        case .success:
+        case .success(_, let statusCode):
+            logger.debug("Result", "processTemplate accepted session=\(sessionId) template=\(templateId) status=\(statusCode)")
             return .success(true)
-        case .serverError(_, let message, _):
+        case .serverError(let statusCode, let message, _):
+            logger.warn("Result", "processTemplate failed session=\(sessionId) template=\(templateId) status=\(statusCode) message=\(message)", nil)
             return .failure(ScribeException(code: .unknown, message: message))
         case .networkError(let error), .unknownError(let error):
             return .failure(error)
@@ -258,22 +413,16 @@ public final class EkaScribe: @unchecked Sendable {
     }
 
     public func updateSessionResult(_ sessionId: String, updatedData: [SessionData]) async -> Result<Bool, Error> {
-        let api: ScribeAPIServiceProtocol
-        do {
-            api = try requireAPI()
-        } catch {
-            return .failure(error)
+        for item in updatedData {
+            let body = Data(item.data.utf8)
+            logger.debug("Result", "updateSessionResult session=\(sessionId) template=\(item.templateId) document=\(item.documentId) bytes=\(body.count)")
+            if case .failure(let error) = await uploadDocumentBody(sessionId: sessionId, documentId: item.documentId, body: body) {
+                logger.warn("Result", "updateSessionResult failed session=\(sessionId) document=\(item.documentId)", error)
+                return .failure(error)
+            }
         }
-
-        let request = updatedData.map { UpdateSessionRequestItem(data: $0.data, documentId: $0.documentId) }
-        switch await api.updateSession(sessionId, request) {
-        case .success:
-            return .success(true)
-        case .serverError(_, let message, _):
-            return .failure(ScribeException(code: .unknown, message: message))
-        case .networkError(let error), .unknownError(let error):
-            return .failure(error)
-        }
+        logger.debug("Result", "updateSessionResult saved session=\(sessionId) documents=\(updatedData.count)")
+        return .success(true)
     }
 
     public func getTemplates() async -> Result<[TemplateItem], Error> {
@@ -376,10 +525,12 @@ public final class EkaScribe: @unchecked Sendable {
         }
     }
 
-    public func getHistory(count: Int? = nil) async throws -> [ScribeHistoryItem] {
+    public func getHistory(count: Int? = nil, oid: String? = nil) async throws -> [ScribeHistoryItem] {
         let apiService = try requireAPI()
-        switch await apiService.getHistory(count: count) {
+        logger.debug("History", "getHistory start count=\(count.map(String.init) ?? "nil") oid=\(oid ?? "nil")")
+        switch await apiService.getHistory(count: count, oid: oid) {
         case .success(let response, _):
+            logger.debug("History", "getHistory done items=\(response.data?.count ?? 0) statuses=\(response.data?.map { "\($0.txnId ?? "nil"):\($0.processingStatus ?? "nil")" } ?? [])")
             return response.data?.map { item in
                 ScribeHistoryItem(
                     bId: item.bId,
@@ -404,8 +555,15 @@ public final class EkaScribe: @unchecked Sendable {
                 )
             } ?? []
 
-        case .serverError, .networkError, .unknownError:
+        case .serverError(404, _, _):
+            logger.debug("History", "getHistory 404, no sessions")
             return []
+
+        case .serverError(_, let message, _):
+            throw ScribeException(code: .unknown, message: message)
+
+        case .networkError(let error), .unknownError(let error):
+            throw error
         }
     }
 
@@ -424,7 +582,10 @@ public final class EkaScribe: @unchecked Sendable {
         dataManager = nil
         networkClient = nil
         apiService = nil
+        documentService = nil
         modelDownloader = nil
+        offlineSync?.stop()
+        offlineSync = nil
         networkMonitor = nil
         config = nil
         isInitialized = false
@@ -436,6 +597,10 @@ public final class EkaScribe: @unchecked Sendable {
             throw notInitializedError()
         }
         return manager
+    }
+
+    func requireDataManager() throws -> DataManager {
+        try requireDM()
     }
 
     private func requireDM() throws -> DataManager {
@@ -452,11 +617,25 @@ public final class EkaScribe: @unchecked Sendable {
         return transactionManager
     }
 
-    private func requireAPI() throws -> ScribeAPIServiceProtocol {
+    internal func requireAPI() throws -> ScribeAPIServiceProtocol {
         guard isInitialized, let apiService else {
             throw notInitializedError()
         }
         return apiService
+    }
+
+    func requireNetworkClient() throws -> ScribeNetworkClient {
+        guard isInitialized, let networkClient else {
+            throw notInitializedError()
+        }
+        return networkClient
+    }
+
+    func requireDocumentService() throws -> ScribeDocumentServiceProtocol {
+        guard isInitialized, let documentService else {
+            throw notInitializedError()
+        }
+        return documentService
     }
 
     private func notInitializedError() -> ScribeError {

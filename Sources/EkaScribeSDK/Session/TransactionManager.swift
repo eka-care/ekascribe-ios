@@ -34,31 +34,39 @@ final class TransactionManager: TransactionManaging {
     }
 
     func initTransaction(sessionId: String, sessionConfig: SessionConfig, folderName: String) async -> TransactionResult {
-        let s3Url = "s3://\(bucketName)/\(folderName)/\(sessionId)"
-        let request = InitTransactionRequest(
-            inputLanguage: sessionConfig.languages,
-            mode: sessionConfig.mode,
-            outputFormatTemplate: sessionConfig.outputTemplates?.map {
-                OutputFormatTemplateDTO(templateId: $0.templateId, type: $0.templateType, name: $0.templateName)
-            },
-            s3Url: s3Url,
-            section: sessionConfig.section,
-            speciality: sessionConfig.speciality,
-            modelType: sessionConfig.modelType,
+        logger.info("Txn", "create session=\(sessionId) templates=\(sessionConfig.outputTemplates?.compactMap(\.templateId) ?? []) model=\(sessionConfig.modelType) folder=\(folderName)")
+        let request = CreateSessionRequest(
+            sessionId: sessionId,
+            templates: sessionConfig.outputTemplates?.compactMap(\.templateId) ?? [],
+            model: sessionConfig.modelType,
+            languageHint: sessionConfig.languages,
+            transcriptLanguage: sessionConfig.transcriptLanguage,
+            sessionMode: sessionConfig.mode,
             patientDetails: sessionConfig.patientDetails.map {
-                PatientDetailsDTO(
-                    age: $0.age,
-                    biologicalSex: $0.biologicalSex,
+                CreateSessionPatientDTO(
+                    oid: $0.patientId,
                     name: $0.name,
-                    patientId: $0.patientId,
-                    visitId: $0.visitId
+                    age: $0.age.map(String.init),
+                    gender: $0.biologicalSex
                 )
-            }
+            },
+            additionalData: Self.additionalData(for: sessionConfig)
         )
 
-        switch await apiService.initTransaction(sessionId, request) {
+        switch await apiService.createSession(request) {
         case .success(let response, _):
-            let bid = response.bId ?? ""
+            if let returnedId = response.sessionId, !returnedId.isEmpty, returnedId != sessionId {
+                return .error(message: "The server created a different session (\(returnedId))", code: .initTransactionFailed)
+            }
+            let bid = response.bid ?? ""
+            try? await dataManager.updateStageAndBid(sessionId, TransactionStage.stop.rawValue, bid)
+            return .success(folderName: folderName, bid: bid)
+
+        case .serverError(401, let message, _):
+            return .error(message: message, code: .authenticationRequired)
+
+        case .serverError(409, _, _):
+            let bid = (try? await dataManager.getSession(sessionId))?.bid ?? ""
             try? await dataManager.updateStageAndBid(sessionId, TransactionStage.stop.rawValue, bid)
             return .success(folderName: folderName, bid: bid)
 
@@ -67,7 +75,7 @@ final class TransactionManager: TransactionManaging {
             return .error(message: message, code: mappedCode)
 
         case .networkError(let error):
-            return .error(message: "Network error: \(error.localizedDescription)")
+            return .error(message: "Network error: \(error.localizedDescription)", code: .networkUnavailable)
 
         case .unknownError(let error):
             return .error(message: "Unknown error: \(error.localizedDescription)")
@@ -75,30 +83,45 @@ final class TransactionManager: TransactionManaging {
     }
 
     func stopTransaction(sessionId: String) async -> TransactionResult {
-        let chunks = try? await dataManager.getUploadedChunks(sessionId: sessionId)
-        let audioFiles = chunks?.map { $0.fileName } ?? []
-        let chunkInfo = chunks?.map {
-            [$0.fileName: ChunkDataDTO(startTime: Double($0.startTimeMs) / 1000.0, endTime: Double($0.endTimeMs) / 1000.0)]
-        } ?? []
+        logger.info("Txn", "end session=\(sessionId)")
+        let allChunks = (try? await dataManager.getAllChunks(sessionId: sessionId)) ?? []
+        let uploaded = allChunks.filter { $0.uploadState == UploadState.success.rawValue }.count
+        let request = EndSessionRequest(audioFilesSent: allChunks.count, audioFilesUploaded: uploaded)
 
-        let request = StopTransactionRequest(audioFiles: audioFiles, chunkInfo: chunkInfo)
-        switch await apiService.stopTransaction(sessionId, request) {
+        switch await apiService.endSession(sessionId, request) {
         case .success:
-            try? await dataManager.updateUploadStage(sessionId, TransactionStage.commit.rawValue)
+            try? await dataManager.updateUploadStage(sessionId, TransactionStage.analyzing.rawValue)
+            return .success()
+
+        case .serverError(401, let message, _):
+            return .error(message: message, code: .authenticationRequired)
+
+        case .serverError(400, let message, let errorCode) where Self.isAlreadyEnded(message: message, errorCode: errorCode):
+            try? await dataManager.updateUploadStage(sessionId, TransactionStage.analyzing.rawValue)
             return .success()
 
         case .serverError(_, let message, _):
             return .error(message: message)
 
         case .networkError(let error):
-            return .error(message: "Network error: \(error.localizedDescription)")
+            return .error(message: "Network error: \(error.localizedDescription)", code: .networkUnavailable)
 
         case .unknownError(let error):
             return .error(message: "Unknown error: \(error.localizedDescription)")
         }
     }
 
+    static func isAlreadyEnded(message: String, errorCode: String?) -> Bool {
+        let text = [message, errorCode ?? ""].joined(separator: " ").lowercased()
+        return text.contains("already ended") || text.contains("already_ended")
+    }
+
     func commitTransaction(sessionId: String) async -> TransactionResult {
+        logger.info("Txn", "commit session=\(sessionId)")
+        if let session = try? await dataManager.getSession(sessionId),
+           session.uploadStage != TransactionStage.commit.rawValue {
+            return .success()
+        }
         let chunks = try? await dataManager.getUploadedChunks(sessionId: sessionId)
         let audioFiles = chunks?.map { $0.fileName } ?? []
         let request = StopTransactionRequest(audioFiles: audioFiles, chunkInfo: [])
@@ -108,15 +131,28 @@ final class TransactionManager: TransactionManaging {
             try? await dataManager.updateUploadStage(sessionId, TransactionStage.analyzing.rawValue)
             return .success()
 
+        case .serverError(401, let message, _):
+            return .error(message: message, code: .authenticationRequired)
+
         case .serverError(_, let message, _):
             return .error(message: message)
 
         case .networkError(let error):
-            return .error(message: "Network error: \(error.localizedDescription)")
+            return .error(message: "Network error: \(error.localizedDescription)", code: .networkUnavailable)
 
         case .unknownError(let error):
             return .error(message: "Unknown error: \(error.localizedDescription)")
         }
+    }
+
+    static func additionalData(for sessionConfig: SessionConfig) -> [String: String]? {
+        var data = sessionConfig.additionalData ?? [:]
+        if let visitId = sessionConfig.patientDetails?.visitId, !visitId.isEmpty, data["visit_id"] == nil {
+            data["visit_id"] = visitId
+        }
+        if let section = sessionConfig.section, !section.isEmpty { data["section"] = section }
+        if let speciality = sessionConfig.speciality, !speciality.isEmpty { data["speciality"] = speciality }
+        return data.isEmpty ? nil : data
     }
 
     func pollResult(sessionId: String, templateId: String? = nil) async -> TransactionPollResult {
@@ -127,6 +163,7 @@ final class TransactionManager: TransactionManaging {
             switch await apiService.getTransactionResult(sessionId, templateId: templateId) {
             case .success(let response, let statusCode):
                 if statusCode == 202 {
+                    logger.debug("Txn", "poll session=\(sessionId) template=\(templateId ?? "all") still processing")
                     try? await Task.sleep(nanoseconds: UInt64(pollDelayMs) * 1_000_000)
                     continue
                 }
@@ -136,17 +173,24 @@ final class TransactionManager: TransactionManaging {
                     + (templateResults?.custom?.compactMap { $0?.status } ?? [])
                     + (templateResults?.integration?.compactMap { $0?.status } ?? [])
 
+                logger.debug("Txn", "poll session=\(sessionId) template=\(templateId ?? "all") http=\(statusCode) statuses=\(statuses)")
                 if statuses.contains(where: { successStates.contains($0) }) {
                     try? await dataManager.updateUploadStage(sessionId, TransactionStage.completed.rawValue)
                     return .success(result: response)
                 }
 
-                if !statuses.isEmpty && statuses.allSatisfy({ failureStates.contains($0) }) {
+                if response.hasFailed || (!statuses.isEmpty && statuses.allSatisfy({ failureStates.contains($0) })) {
+                    let message = response.firstErrorMessage ?? "Notes couldn't be generated for this recording."
+                    logger.warn("Txn", "poll session=\(sessionId) failed on server status=\(response.sessionStatus ?? "nil") message=\(message)")
                     try? await dataManager.updateUploadStage(sessionId, TransactionStage.failure.rawValue)
-                    return .failed(error: "Transcription processing failed")
+                    return .failed(error: message)
                 }
 
                 try? await Task.sleep(nanoseconds: UInt64(pollDelayMs) * 1_000_000)
+
+            case .serverError(410, let message, _):
+                try? await dataManager.updateUploadStage(sessionId, TransactionStage.failure.rawValue)
+                return .failed(error: message.isEmpty ? "The session expired" : message)
 
             case .serverError(_, let message, _):
                 logger.warn("Txn", "Poll server error: \(message)")
@@ -166,6 +210,7 @@ final class TransactionManager: TransactionManaging {
     }
 
     func retryFailedUploads(sessionId: String, onChunkEvent: ((SessionEventName, EventType, String, [String: String]) -> Void)? = nil) async -> Bool {
+        logger.info("Txn", "retry failed uploads session=\(sessionId)")
         await chunkUploader.clearCache()
 
         guard networkMonitor.isConnected else {
@@ -266,6 +311,7 @@ final class TransactionManager: TransactionManaging {
     }
 
     func checkAndProgress(sessionId: String, sessionConfig: SessionConfig? = nil, force: Bool = false) async -> TransactionResult {
+        logger.info("Txn", "check and progress session=\(sessionId) force=\(force) hasConfig=\(sessionConfig != nil)")
         guard let session = try? await dataManager.getSession(sessionId) else {
             return .error(message: "Session not found")
         }
@@ -276,7 +322,7 @@ final class TransactionManager: TransactionManaging {
 
         switch stage {
         case .initialize:
-            guard let sessionConfig else {
+            guard let sessionConfig = sessionConfig ?? OfflineSessionPayload.decode(session.metadata)?.sessionConfig else {
                 return .error(message: "No session config for recovery")
             }
             let folderName = session.folderName ?? Self.defaultFolderName()
@@ -319,6 +365,8 @@ final class TransactionManager: TransactionManaging {
             return .success()
         }
     }
+
+    var isConnected: Bool { networkMonitor.isConnected }
 
     static func defaultFolderName() -> String {
         let formatter = DateFormatter()

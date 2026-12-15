@@ -12,7 +12,17 @@ final class Pipeline: PipelineProtocol, @unchecked Sendable {
     private let chunkUploader: ChunkUploader
     private let sessionId: String
     private let folderName: String
-    private let bid: String
+    private struct DeferredUpload {
+        let chunkId: String
+        let chunkIndex: Int
+        let file: URL
+        let fileName: String
+        let mimeType: String
+    }
+
+    private let uploadLock = NSLock()
+    private var bid: String
+    private var deferredUploads: [DeferredUpload]?
     private let outputDir: URL
     private let timeProvider: TimeProvider
     private let logger: Logger
@@ -57,6 +67,7 @@ final class Pipeline: PipelineProtocol, @unchecked Sendable {
         sessionId: String,
         folderName: String,
         bid: String,
+        deferUploads: Bool = false,
         outputDir: URL,
         timeProvider: TimeProvider,
         logger: Logger,
@@ -77,6 +88,7 @@ final class Pipeline: PipelineProtocol, @unchecked Sendable {
         self.sessionId = sessionId
         self.folderName = folderName
         self.bid = bid
+        self.deferredUploads = deferUploads ? [] : nil
         self.outputDir = outputDir
         self.timeProvider = timeProvider
         self.logger = logger
@@ -250,13 +262,25 @@ final class Pipeline: PipelineProtocol, @unchecked Sendable {
                     try await self.dataManager.saveChunk(entity)
 
                     let file = URL(fileURLWithPath: encoded.filePath)
+                    let currentBid: String? = self.uploadLock.withLock {
+                        guard self.deferredUploads != nil else { return self.bid }
+                        self.deferredUploads?.append(DeferredUpload(
+                            chunkId: chunk.chunkId,
+                            chunkIndex: chunk.index,
+                            file: file,
+                            fileName: fileName,
+                            mimeType: encoded.format.mimeType
+                        ))
+                        return nil
+                    }
+                    guard let currentBid else { continue }
                     let metadata = UploadMetadata(
                         chunkId: chunk.chunkId,
                         sessionId: chunk.sessionId,
                         chunkIndex: chunk.index,
                         fileName: fileName,
                         folderName: self.folderName,
-                        bid: self.bid,
+                        bid: currentBid,
                         mimeType: encoded.format.mimeType
                     )
 
@@ -327,11 +351,38 @@ final class Pipeline: PipelineProtocol, @unchecked Sendable {
             }
             try FileManager.default.moveItem(atPath: encoded.filePath, toPath: renamedPath)
             onEvent?(.fullAudioGenerated, .success, "Full audio generated", ["filePath": renamedPath])
-            return FullAudioResult(filePath: renamedPath, sessionId: sessionId, folderName: folderName, bid: bid)
+            return FullAudioResult(filePath: renamedPath, sessionId: sessionId, folderName: folderName, bid: uploadLock.withLock { bid })
         } catch {
             logger.error("Pipeline", "Failed to rename full audio file", error)
             onEvent?(.fullAudioGenerated, .success, "Full audio generated", ["filePath": encoded.filePath])
-            return FullAudioResult(filePath: encoded.filePath, sessionId: sessionId, folderName: folderName, bid: bid)
+            return FullAudioResult(filePath: encoded.filePath, sessionId: sessionId, folderName: folderName, bid: uploadLock.withLock { bid })
+        }
+    }
+}
+
+extension Pipeline {
+    func resumeUploads(bid newBid: String) {
+        let pending: [DeferredUpload] = uploadLock.withLock {
+            bid = newBid
+            let pending = deferredUploads ?? []
+            deferredUploads = nil
+            return pending
+        }
+        for upload in pending {
+            uploadCoordinator.submit(
+                chunkId: upload.chunkId,
+                chunkIndex: upload.chunkIndex,
+                file: upload.file,
+                metadata: UploadMetadata(
+                    chunkId: upload.chunkId,
+                    sessionId: sessionId,
+                    chunkIndex: upload.chunkIndex,
+                    fileName: upload.fileName,
+                    folderName: folderName,
+                    bid: newBid,
+                    mimeType: upload.mimeType
+                )
+            )
         }
     }
 }
@@ -371,6 +422,7 @@ extension Pipeline {
             sessionId: String,
             folderName: String,
             bid: String,
+            deferUploads: Bool = false,
             onEvent: ((SessionEventName, EventType, String, [String: String]) -> Void)? = nil
         ) -> PipelineProtocol {
             let pipelineConfig = PipelineConfig(enableAnalyser: config.enableAnalyser)
@@ -422,6 +474,7 @@ extension Pipeline {
                 sessionId: sessionId,
                 folderName: folderName,
                 bid: bid,
+                deferUploads: deferUploads,
                 outputDir: outputDir,
                 timeProvider: timeProvider,
                 logger: logger,

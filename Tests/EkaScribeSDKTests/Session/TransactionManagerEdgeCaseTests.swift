@@ -260,6 +260,7 @@ private func makeOutputDTO(name: String?, status: ResultStatus?, templateId: Str
     case .failure: statusString = "failure"
     case .inProgress: statusString = "in-progress"
     case .partialCompleted: statusString = "partial_completed"
+    case .unknown: statusString = "unknown"
     case .none: statusString = "success"
     }
     var json: [String: Any] = ["status": statusString]

@@ -10,6 +10,8 @@ struct GetConfigResponse: Decodable {
         let maxSelection: MaxSelectionConfig?
         let selectedPreferences: SelectedPreferencesDTO?
         let myTemplates: [TemplateItemDTO]?
+        var header: PrintSectionDTO? = nil
+        var footer: PrintSectionDTO? = nil
 
         enum CodingKeys: String, CodingKey {
             case consultationModes = "consultation_modes"
@@ -18,7 +20,17 @@ struct GetConfigResponse: Decodable {
             case maxSelection = "max_selection"
             case selectedPreferences = "selected_preferences"
             case myTemplates = "my_templates"
+            case header
+            case footer
         }
+    }
+
+    struct PrintSectionDTO: Decodable {
+        let type: String?
+        let url: String?
+        let width: Double?
+        let height: Double?
+        let unit: String?
     }
 
     struct MaxSelectionConfig: Decodable {

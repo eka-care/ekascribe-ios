@@ -5,14 +5,14 @@ final class IdGeneratorTests: XCTestCase {
 
     func testSessionIdHasPrefix() {
         let id = IdGenerator.sessionId()
-        XCTAssertTrue(id.hasPrefix("test-ios-"), "Session ID should start with 'test-ios-', got: \(id)")
+        XCTAssertTrue(id.hasPrefix("i-"), "Session ID should start with 'i-', got: \(id)")
     }
 
-    func testSessionIdContainsUUID() {
+    func testSessionIdFitsSessionsAPI() {
         let id = IdGenerator.sessionId()
-        let uuidPart = String(id.dropFirst("test-ios-".count))
-        XCTAssertEqual(uuidPart.count, 36, "UUID part should be 36 chars (with hyphens)")
-        XCTAssertEqual(uuidPart, uuidPart.lowercased(), "UUID in session ID should be lowercased")
+        XCTAssertEqual(id.count, 32, "Session ID must be at most 32 characters for /voice/v1/sessions")
+        let hexPart = id.dropFirst("i-".count)
+        XCTAssertTrue(hexPart.allSatisfy { $0.isHexDigit && !$0.isUppercase }, "Session ID should be lowercase hex after the prefix")
     }
 
     func testSessionIdUniqueness() {

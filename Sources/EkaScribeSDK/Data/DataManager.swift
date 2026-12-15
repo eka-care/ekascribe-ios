@@ -9,6 +9,7 @@ protocol DataManager {
     func updateSessionState(_ sessionId: String, _ state: String) async throws
     func updateUploadStage(_ sessionId: String, _ stage: String) async throws
     func updateSessionMetadata(_ sessionId: String, _ metadata: String) async throws
+    func updateSessionPayload(_ sessionId: String, _ payload: String?) async throws
     func updateStageAndBid(_ sessionId: String, _ stage: String, _ bid: String) async throws
     func updateFolderAndBid(_ sessionId: String, _ folderName: String, _ bid: String) async throws
     func getSessionsByStage(_ stage: String) async throws -> [SessionRecord]

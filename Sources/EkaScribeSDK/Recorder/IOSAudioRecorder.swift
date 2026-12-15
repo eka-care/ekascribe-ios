@@ -107,7 +107,7 @@ final class IOSAudioRecorder: AudioRecorder {
 
             let sumOfSquares = pcm.reduce(0.0) { $0 + Double($1) * Double($1) }
             let rms = sqrt(sumOfSquares / Double(pcm.count))
-            self.logger.info("Recorder", "Frame \(self.frameIndex) RMS=\(String(format: "%.2f", rms))")
+            self.logger.debug("Recorder-Frame", "Frame \(self.frameIndex) RMS=\(String(format: "%.2f", rms))")
 
             let frame = AudioFrame(
                 pcm: pcm,
