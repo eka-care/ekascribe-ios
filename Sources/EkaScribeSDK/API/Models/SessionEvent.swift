@@ -56,6 +56,12 @@ public enum SessionEventName: String, Sendable {
     case chunkRetryFailed
     case uploadRetryStarted
     case uploadRetryCompleted
+    case createSessionSuccess
+    case createSessionFailed
+    case endSessionSuccess
+    case endSessionFailed
+    case updateAudioDurationSuccess
+    case updateAudioDurationFailed
     case initTransactionSuccess
     case initTransactionFailed
     case stopTransactionSuccess

@@ -138,7 +138,7 @@ final class SessionManager: @unchecked Sendable {
         switch initResult {
         case .success(_, let bid):
             isOfflineSession = false
-            eventEmitter?.emit(.initTransactionSuccess, .success, "Init transaction success")
+            eventEmitter?.emit(.createSessionSuccess, .success, "Create session success", ["folderName": folderName, "bid": bid])
             await startPipeline(sessionId: sessionId, folderName: folderName, bid: bid, onStart: onStart, onError: onError)
 
         case .error(let message, .networkUnavailable):
@@ -154,7 +154,7 @@ final class SessionManager: @unchecked Sendable {
             let error = ScribeError(code: code ?? .initTransactionFailed, message: message)
             delegate?.scribe(EkaScribe.shared, didFailWithError: error)
             onError(error)
-            eventEmitter?.emit(.initTransactionFailed, .error, message)
+            eventEmitter?.emit(.createSessionFailed, .error, "Create session failed: \(message)", ["error": message])
         }
     }
 
@@ -196,13 +196,19 @@ final class SessionManager: @unchecked Sendable {
         onStart(sessionId)
     }
 
-    func pause() {
-        logger.info("SessionManager", "pause requested session=\(activeSessionId ?? "nil") state=\(currentState.rawValue)")
+    enum PauseReason: String {
+        case user = "USER"
+        case micInUse = "MIC_IN_USE"
+        case noResponse = "NO_RESPONSE"
+    }
+
+    func pause(reason: PauseReason = .user) {
+        logger.info("SessionManager", "pause requested session=\(activeSessionId ?? "nil") state=\(currentState.rawValue) reason=\(reason.rawValue)")
         guard currentState == .recording else { return }
         pipeline?.pause()
         pauseClock()
         transition(to: .paused)
-        eventEmitter?.emit(.sessionPaused, .info, "Session paused")
+        eventEmitter?.emit(.sessionPaused, .info, "Session paused", ["reason": reason.rawValue])
         if let id = activeSessionId {
             delegate?.scribe(EkaScribe.shared, didPauseSession: id)
         }
@@ -260,7 +266,7 @@ final class SessionManager: @unchecked Sendable {
             payload.audioDurationSec = recordedSec > 0 ? recordedSec : nil
         }
         let chunkCount = (try? await self.dataManager.getChunkCount(sessionId: sessionId)) ?? 0
-        self.eventEmitter?.emit(.pipelineStopped, .info, "Pipeline stopped")
+        self.eventEmitter?.emit(.pipelineStopped, .info, "Pipeline stopped", ["chunkCount": "\(chunkCount)"])
         self.delegate?.scribe(EkaScribe.shared, didStopSession: sessionId, chunkCount: chunkCount)
 
         if stillOffline {
@@ -309,12 +315,14 @@ final class SessionManager: @unchecked Sendable {
             } else {
                 message = "Stop failed"
             }
+            self.eventEmitter?.emit(.endSessionFailed, .error, "End session failed: \(message)", ["error": message])
             self.handleError(sessionId: sessionId, code: .stopTransactionFailed, message: message)
             return
         }
-        self.eventEmitter?.emit(.stopTransactionSuccess, .success, "Stop transaction success")
+        self.eventEmitter?.emit(.endSessionSuccess, .success, "End session success")
         self.patchAudioDuration(sessionId: sessionId)
 
+        let needsCommit = (try? await self.dataManager.getSession(sessionId))?.uploadStage == TransactionStage.commit.rawValue
         let commitResult = await self.transactionManager.commitTransaction(sessionId: sessionId)
         if case .error(_, .networkUnavailable) = commitResult {
             await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
@@ -327,10 +335,13 @@ final class SessionManager: @unchecked Sendable {
             } else {
                 message = "Commit failed"
             }
+            self.eventEmitter?.emit(.commitTransactionFailed, .error, "Commit transaction failed: \(message)", ["error": message])
             self.handleError(sessionId: sessionId, code: .commitTransactionFailed, message: message)
             return
         }
-        self.eventEmitter?.emit(.commitTransactionSuccess, .success, "Commit transaction success")
+        if needsCommit {
+            self.eventEmitter?.emit(.commitTransactionSuccess, .success, "Commit transaction success")
+        }
 
         // ── Phase 1: Poll for transcript ──
         let transcriptPollResult = await self.transactionManager.pollResult(
@@ -351,9 +362,11 @@ final class SessionManager: @unchecked Sendable {
 
         case .failed(let error):
             self.logger.warn("SessionManager", "Transcript poll failed: \(error), proceeding to full output")
+            self.eventEmitter?.emit(.pollResultFailed, .error, "Transcript poll failed: \(error)", ["error": error, "phase": "transcript"])
 
         case .timeout:
             self.logger.warn("SessionManager", "Transcript poll timeout, proceeding to full output")
+            self.eventEmitter?.emit(.pollResultTimeout, .info, "Transcript poll timeout", ["phase": "transcript"])
         }
 
         // ── Phase 2: Poll for full output ──
@@ -378,7 +391,7 @@ final class SessionManager: @unchecked Sendable {
             self.eventEmitter?.emit(.sessionCompleted, .success, "Session completed")
 
         case .failed(let error):
-            self.eventEmitter?.emit(.pollResultFailed, .error, "Poll result failed: \(error)")
+            self.eventEmitter?.emit(.pollResultFailed, .error, "Poll result failed: \(error)", ["error": error, "phase": "output"])
             if let readyTranscript {
                 await self.completeWithAvailableOutput(sessionId: sessionId, transcript: readyTranscript)
             } else {
@@ -388,9 +401,10 @@ final class SessionManager: @unchecked Sendable {
         case .timeout:
             if let readyTranscript {
                 self.logger.warn("SessionManager", "Full output poll timeout after transcript: \(sessionId)")
+                self.eventEmitter?.emit(.pollResultTimeout, .info, "Output poll timeout after transcript", ["phase": "output"])
                 await self.completeWithAvailableOutput(sessionId: sessionId, transcript: readyTranscript)
             } else {
-                self.eventEmitter?.emit(.pollResultTimeout, .error, "Poll timeout")
+                self.eventEmitter?.emit(.pollResultTimeout, .error, "Poll timeout", ["phase": "output"])
                 self.handleError(
                     sessionId: sessionId,
                     code: .pollTimeout,
@@ -458,7 +472,7 @@ final class SessionManager: @unchecked Sendable {
                 }
                 guard promoted else { return }
                 reconnectCancellable = nil
-                eventEmitter?.emit(.initTransactionSuccess, .success, "Session created after the network came back")
+                eventEmitter?.emit(.createSessionSuccess, .success, "Session created after the network came back", ["folderName": folderName, "bid": bid])
                 pipeline?.resumeUploads(bid: bid)
 
             case .error(let message, .networkUnavailable):
@@ -468,7 +482,7 @@ final class SessionManager: @unchecked Sendable {
             case .error(let message, _):
                 offlineLock.withLock { isReconnecting = false }
                 reconnectCancellable = nil
-                eventEmitter?.emit(.initTransactionFailed, .error, message)
+                eventEmitter?.emit(.createSessionFailed, .error, "Create session failed: \(message)", ["error": message])
             }
         }
     }
@@ -554,7 +568,7 @@ final class SessionManager: @unchecked Sendable {
         let error = ScribeError(code: code, message: message)
         delegate?.scribe(EkaScribe.shared, didFailWithError: error)
         delegate?.scribe(EkaScribe.shared, didFailSession: sessionId, error: error)
-        eventEmitter?.emit(.sessionFailed, .error, message)
+        eventEmitter?.emit(.sessionFailed, .error, message, ["errorCode": code.analyticsName, "error": message])
     }
 
     private func patchAudioDuration(sessionId: String) {
@@ -566,9 +580,16 @@ final class SessionManager: @unchecked Sendable {
         }
         data["audio_duration"] = .number(Double(seconds))
         let payload = ScribeJSONValue.object(data)
+        let emitter = eventEmitter
         Task {
             if case .failure(let error) = await EkaScribe.shared.patchSessionAdditionalData(sessionId, additionalData: payload) {
                 self.logger.warn("SessionManager", "Audio duration patch failed: \(error)")
+                emitter?.emit(.updateAudioDurationFailed, .error, "Update audio duration failed: \(error)", [
+                    "durationSeconds": "\(seconds)",
+                    "error": "\(error)"
+                ])
+            } else {
+                emitter?.emit(.updateAudioDurationSuccess, .success, "Audio duration updated", ["durationSeconds": "\(seconds)"])
             }
         }
     }
@@ -630,7 +651,7 @@ final class SessionManager: @unchecked Sendable {
             if let since = awaitingAnswerSinceMs {
                 if timeProvider.nowMillis() - since >= config.stillRecordingAnswerSec * 1000 {
                     awaitingAnswerSinceMs = nil
-                    pause()
+                    pause(reason: .noResponse)
                     raise(.pausedNoResponse)
                 }
             } else if recorded >= nextPromptMs {
@@ -671,7 +692,7 @@ final class SessionManager: @unchecked Sendable {
             .sink { [weak self] hasFocus in
                 guard let self else { return }
                 if !hasFocus, currentState == .recording {
-                    pause()
+                    pause(reason: .micInUse)
                     raise(.micInUse)
                 }
                 eventEmitter?.emit(.audioFocusChanged, .info, hasFocus ? "Audio focus gained" : "Audio focus lost", ["hasFocus": "\(hasFocus)"])

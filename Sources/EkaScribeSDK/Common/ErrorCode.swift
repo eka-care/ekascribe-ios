@@ -23,3 +23,14 @@ public enum ErrorCode: String, Codable, Sendable {
     case authenticationRequired
     case unknown
 }
+
+extension ErrorCode {
+    var analyticsName: String {
+        var result = ""
+        for character in rawValue {
+            if character.isUppercase, !result.isEmpty { result.append("_") }
+            result.append(character)
+        }
+        return result.uppercased()
+    }
+}

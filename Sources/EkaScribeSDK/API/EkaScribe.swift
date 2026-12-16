@@ -26,7 +26,8 @@ public final class EkaScribe: @unchecked Sendable {
 
     public func initialize(config: EkaScribeConfig, delegate: EkaScribeDelegate) throws {
         let consoleLogger: Logger = config.debugMode ? DefaultLogger() : NoOpLogger()
-        let logger: Logger = config.logHandler.map { ForwardingLogger(base: consoleLogger, handler: $0) } ?? consoleLogger
+        let forwardingLogger = config.logHandler.map { ForwardingLogger(base: consoleLogger, handler: $0) }
+        let logger: Logger = forwardingLogger ?? consoleLogger
         self.logger = logger
         let timeProvider = DefaultTimeProvider()
 
@@ -109,6 +110,7 @@ public final class EkaScribe: @unchecked Sendable {
             networkMonitor: networkMonitor
         )
         sessionManager.setDelegate(delegate)
+        forwardingLogger?.activeSessionId = { [weak sessionManager] in sessionManager?.activeId }
 
         let offlineSync = OfflineSessionSync(
             dataManager: dataManager,

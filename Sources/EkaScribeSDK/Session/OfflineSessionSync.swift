@@ -211,13 +211,18 @@ final class OfflineSessionSync: @unchecked Sendable {
         delegate?.scribe(EkaScribe.shared, didStartSyncingSession: sessionId)
 
         if record.uploadStage == TransactionStage.initialize.rawValue {
+            let folderName = record.folderName ?? TransactionManager.defaultFolderName()
             let result = await transactionManager.initTransaction(
                 sessionId: sessionId,
                 sessionConfig: payload.sessionConfig,
-                folderName: record.folderName ?? TransactionManager.defaultFolderName()
+                folderName: folderName
             )
-            if case .error(let message, let code) = result {
+            switch result {
+            case .success(_, let bid):
+                emitter.emit(.createSessionSuccess, .success, "Session created while syncing", ["folderName": folderName, "bid": bid])
+            case .error(let message, let code):
                 if Self.isRetryLater(code) { return .offline }
+                emitter.emit(.createSessionFailed, .error, "Create session failed: \(message)", ["error": message])
                 return await fail(sessionId, emitter: emitter, code: code ?? .initTransactionFailed, message: message)
             }
         }
@@ -243,8 +248,10 @@ final class OfflineSessionSync: @unchecked Sendable {
             let stopResult = await transactionManager.stopTransaction(sessionId: sessionId)
             if case .error(let message, let code) = stopResult {
                 if Self.isRetryLater(code) { return .offline }
+                emitter.emit(.endSessionFailed, .error, "End session failed: \(message)", ["error": message])
                 return await fail(sessionId, emitter: emitter, code: .stopTransactionFailed, message: message)
             }
+            emitter.emit(.endSessionSuccess, .success, "End session success")
             endedNow = true
         }
 
@@ -252,12 +259,13 @@ final class OfflineSessionSync: @unchecked Sendable {
             let commitResult = await transactionManager.commitTransaction(sessionId: sessionId)
             if case .error(let message, let code) = commitResult {
                 if Self.isRetryLater(code) { return .offline }
+                emitter.emit(.commitTransactionFailed, .error, "Commit transaction failed: \(message)", ["error": message])
                 return await fail(sessionId, emitter: emitter, code: .commitTransactionFailed, message: message)
             }
         }
 
         if endedNow {
-            await patchAudioDuration(sessionId, payload: payload)
+            await patchAudioDuration(sessionId, payload: payload, emitter: emitter)
             uploadFullAudio(sessionId, payload: payload)
         }
 
@@ -276,7 +284,7 @@ final class OfflineSessionSync: @unchecked Sendable {
             return .failed
         case .timeout:
             logger.warn("OfflineSync", "Note not ready yet for \(sessionId); checking again on the next run")
-            emitter.emit(.pollResultTimeout, .info, "Note not ready yet")
+            emitter.emit(.pollResultTimeout, .info, "Note not ready yet", ["phase": "output"])
             return .later
         }
     }
@@ -318,7 +326,7 @@ final class OfflineSessionSync: @unchecked Sendable {
         return .failed
     }
 
-    private func patchAudioDuration(_ sessionId: String, payload: OfflineSessionPayload) async {
+    private func patchAudioDuration(_ sessionId: String, payload: OfflineSessionPayload, emitter: SessionEventEmitter) async {
         var seconds = payload.audioDurationSec ?? 0
         if seconds == 0 {
             let chunks = (try? await dataManager.getAllChunks(sessionId: sessionId)) ?? []
@@ -332,6 +340,12 @@ final class OfflineSessionSync: @unchecked Sendable {
         data["audio_duration"] = .number(Double(seconds))
         if case .failure(let error) = await EkaScribe.shared.patchSessionAdditionalData(sessionId, additionalData: .object(data)) {
             logger.warn("OfflineSync", "Audio duration patch failed: \(error)")
+            emitter.emit(.updateAudioDurationFailed, .error, "Update audio duration failed: \(error)", [
+                "durationSeconds": "\(seconds)",
+                "error": "\(error)"
+            ])
+        } else {
+            emitter.emit(.updateAudioDurationSuccess, .success, "Audio duration updated", ["durationSeconds": "\(seconds)"])
         }
     }
 
