@@ -25,8 +25,6 @@ public enum ErrorCode: String, Codable, Sendable {
 }
 
 extension ErrorCode {
-    /// The code in UPPER_SNAKE (`noAudioRecorded` → `NO_AUDIO_RECORDED`), the form used in session
-    /// event metadata across platforms, so analytics read the same everywhere.
     var analyticsName: String {
         var result = ""
         for character in rawValue {

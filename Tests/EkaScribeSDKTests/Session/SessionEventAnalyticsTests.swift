@@ -1,8 +1,6 @@
 import XCTest
 @testable import EkaScribeSDK
 
-/// The session events and metadata that host apps forward to analytics. Names and metadata keys
-/// are shared across platforms, so dashboards read them the same way.
 final class SessionEventAnalyticsTests: XCTestCase {
     private var dataManager: MockDataManager!
     private var pipelineFactory: MockPipelineFactory!
@@ -40,8 +38,6 @@ final class SessionEventAnalyticsTests: XCTestCase {
         super.tearDown()
     }
 
-    // MARK: - Helpers
-
     private func startSession() async {
         await sut.start(
             sessionConfig: SessionConfig(languages: ["en-IN"], mode: "dictation", modelType: "pro"),
@@ -61,8 +57,6 @@ final class SessionEventAnalyticsTests: XCTestCase {
     private func events(_ name: SessionEventName) -> [SessionEvent] {
         delegate.emittedEvents.filter { $0.eventName == name }
     }
-
-    // MARK: - Create session
 
     func testCreateSessionSuccessReplacesInitTransaction() async {
         transactionManager.initResult = .success(folderName: "240101", bid: "bid-1")
@@ -86,16 +80,12 @@ final class SessionEventAnalyticsTests: XCTestCase {
         XCTAssertTrue(events(.initTransactionFailed).isEmpty)
     }
 
-    // MARK: - Pause
-
     func testUserPauseSendsReason() async {
         await startSession()
         sut.pause()
 
         XCTAssertEqual(events(.sessionPaused).first?.metadata["reason"], "USER")
     }
-
-    // MARK: - Stop
 
     func testStopHappyPathSendsEndAndNoSkippedCommit() async {
         await startSession()
@@ -105,7 +95,6 @@ final class SessionEventAnalyticsTests: XCTestCase {
 
         XCTAssertEqual(events(.endSessionSuccess).count, 1)
         XCTAssertTrue(events(.stopTransactionSuccess).isEmpty)
-        // The session never reached the legacy commit stage, so no commit is reported.
         XCTAssertTrue(events(.commitTransactionSuccess).isEmpty)
         XCTAssertNotNil(events(.pipelineStopped).first?.metadata["chunkCount"])
     }
@@ -136,8 +125,6 @@ final class SessionEventAnalyticsTests: XCTestCase {
         let phases = events(.pollResultFailed).compactMap { $0.metadata["phase"] }
         XCTAssertEqual(phases, ["transcript", "output"])
     }
-
-    // MARK: - Error codes
 
     func testErrorCodeAnalyticsName() {
         XCTAssertEqual(ErrorCode.noAudioRecorded.analyticsName, "NO_AUDIO_RECORDED")

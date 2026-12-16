@@ -196,7 +196,6 @@ final class SessionManager: @unchecked Sendable {
         onStart(sessionId)
     }
 
-    /// Why a recording was paused, sent as `reason` on `sessionPaused` (the values the shared dashboard uses).
     enum PauseReason: String {
         case user = "USER"
         case micInUse = "MIC_IN_USE"
@@ -323,8 +322,6 @@ final class SessionManager: @unchecked Sendable {
         self.eventEmitter?.emit(.endSessionSuccess, .success, "End session success")
         self.patchAudioDuration(sessionId: sessionId)
 
-        // The Sessions API has no commit step: End moves the session past it, and only sessions an
-        // older SDK version left at the commit stage still make the legacy call. Report it only then.
         let needsCommit = (try? await self.dataManager.getSession(sessionId))?.uploadStage == TransactionStage.commit.rawValue
         let commitResult = await self.transactionManager.commitTransaction(sessionId: sessionId)
         if case .error(_, .networkUnavailable) = commitResult {
@@ -583,7 +580,6 @@ final class SessionManager: @unchecked Sendable {
         }
         data["audio_duration"] = .number(Double(seconds))
         let payload = ScribeJSONValue.object(data)
-        // Kept here: `cleanup()` may clear `eventEmitter` before the patch returns.
         let emitter = eventEmitter
         Task {
             if case .failure(let error) = await EkaScribe.shared.patchSessionAdditionalData(sessionId, additionalData: payload) {
