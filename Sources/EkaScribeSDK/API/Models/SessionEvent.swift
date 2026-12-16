@@ -56,10 +56,26 @@ public enum SessionEventName: String, Sendable {
     case chunkRetryFailed
     case uploadRetryStarted
     case uploadRetryCompleted
+    /// `POST voice/v1/sessions` succeeded. Metadata: `folderName`, `bid`.
+    case createSessionSuccess
+    /// `POST voice/v1/sessions` failed. Metadata: `error`.
+    case createSessionFailed
+    /// `POST voice/v1/sessions/{id}/end` succeeded.
+    case endSessionSuccess
+    /// `POST voice/v1/sessions/{id}/end` failed. Metadata: `error`.
+    case endSessionFailed
+    /// The recorded duration was saved on the session after End. Metadata: `durationSeconds`.
+    case updateAudioDurationSuccess
+    /// Saving the recorded duration failed. Metadata: `durationSeconds`, `error`.
+    case updateAudioDurationFailed
+    /// Legacy transaction flow only. The SDK now creates sessions through the Sessions API and
+    /// sends `createSessionSuccess` / `createSessionFailed` instead.
     case initTransactionSuccess
     case initTransactionFailed
+    /// Legacy transaction flow only; replaced by `endSessionSuccess` / `endSessionFailed`.
     case stopTransactionSuccess
     case stopTransactionFailed
+    /// Sent only when a session saved by an older SDK version still needs the legacy commit call.
     case commitTransactionSuccess
     case commitTransactionFailed
     case pollResultSuccess

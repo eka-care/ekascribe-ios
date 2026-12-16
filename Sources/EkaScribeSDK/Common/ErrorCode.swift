@@ -23,3 +23,16 @@ public enum ErrorCode: String, Codable, Sendable {
     case authenticationRequired
     case unknown
 }
+
+extension ErrorCode {
+    /// The code in UPPER_SNAKE (`noAudioRecorded` → `NO_AUDIO_RECORDED`), the form used in session
+    /// event metadata across platforms, so analytics read the same everywhere.
+    var analyticsName: String {
+        var result = ""
+        for character in rawValue {
+            if character.isUppercase, !result.isEmpty { result.append("_") }
+            result.append(character)
+        }
+        return result.uppercased()
+    }
+}

@@ -65,6 +65,7 @@ final class ChunkUploadCoordinator: @unchecked Sendable {
                 try? await dataManager.markFailed(chunkId)
                 onEvent?(.chunkUploadFailed, .error, "Chunk upload failed: \(error)", [
                     "chunkId": chunkId,
+                    "chunkIndex": "\(chunkIndex)",
                     "error": error
                 ])
             }
