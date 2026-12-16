@@ -12,12 +12,14 @@ public struct ScribeLogEntry: Sendable {
     public let tag: String
     public let message: String
     public let errorDescription: String?
+    public let sessionId: String?
 
-    public init(level: ScribeLogLevel, tag: String, message: String, errorDescription: String? = nil) {
+    public init(level: ScribeLogLevel, tag: String, message: String, errorDescription: String? = nil, sessionId: String? = nil) {
         self.level = level
         self.tag = tag
         self.message = message
         self.errorDescription = errorDescription
+        self.sessionId = sessionId
     }
 }
 

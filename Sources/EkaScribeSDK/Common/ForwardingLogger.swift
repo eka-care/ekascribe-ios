@@ -3,8 +3,17 @@ import Foundation
 final class ForwardingLogger: Logger {
     static let consoleOnlyTags: Set<String> = ["API-REQ", "API-RES", "Recorder-Frame", "VAD-Frame"]
 
+    static let backgroundSessionTags: Set<String> = ["OfflineSync"]
+
     private let base: Logger
     private let handler: ScribeLogHandler
+    private let lock = NSLock()
+    private var activeSessionIdProvider: (() -> String?)?
+
+    var activeSessionId: (() -> String?)? {
+        get { lock.withLock { activeSessionIdProvider } }
+        set { lock.withLock { activeSessionIdProvider = newValue } }
+    }
 
     init(base: Logger, handler: @escaping ScribeLogHandler) {
         self.base = base
@@ -33,6 +42,21 @@ final class ForwardingLogger: Logger {
 
     private func forward(_ level: ScribeLogLevel, _ tag: String, _ message: String, _ error: Error?) {
         guard !Self.consoleOnlyTags.contains(tag) else { return }
-        handler(ScribeLogEntry(level: level, tag: tag, message: message, errorDescription: error?.localizedDescription))
+        handler(ScribeLogEntry(
+            level: level,
+            tag: tag,
+            message: message,
+            errorDescription: error?.localizedDescription,
+            sessionId: sessionId(tag: tag, message: message)
+        ))
+    }
+
+    func sessionId(tag: String, message: String) -> String? {
+        if let range = message.range(of: #"session=[^\s,)]+"#, options: .regularExpression) {
+            let id = message[range].dropFirst("session=".count)
+            if id != "nil" { return String(id) }
+        }
+        guard !Self.backgroundSessionTags.contains(tag) else { return nil }
+        return activeSessionId?()
     }
 }
