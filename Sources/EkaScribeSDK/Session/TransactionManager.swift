@@ -35,6 +35,7 @@ final class TransactionManager: TransactionManaging {
 
     func initTransaction(sessionId: String, sessionConfig: SessionConfig, folderName: String) async -> TransactionResult {
         logger.info("Txn", "create session=\(sessionId) templates=\(sessionConfig.outputTemplates?.compactMap(\.templateId) ?? []) model=\(sessionConfig.modelType) folder=\(folderName)")
+        let appointmentId = sessionConfig.patientDetails?.visitId.flatMap { $0.isEmpty ? nil : $0 }
         let request = CreateSessionRequest(
             sessionId: sessionId,
             templates: sessionConfig.outputTemplates?.compactMap(\.templateId) ?? [],
@@ -50,7 +51,9 @@ final class TransactionManager: TransactionManaging {
                     gender: $0.biologicalSex
                 )
             },
-            additionalData: Self.additionalData(for: sessionConfig)
+            additionalData: Self.additionalData(for: sessionConfig),
+            source: appointmentId == nil ? "scribe" : "emr",
+            sourceId: appointmentId ?? sessionId
         )
 
         switch await apiService.createSession(request) {

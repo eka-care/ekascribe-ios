@@ -5,7 +5,7 @@ struct ScribeResultResponse: Decodable {
     var sessionStatus: String? = nil
 
     var hasFailed: Bool {
-        ["failed", "failure", "error", "system_failure", "request_failure"].contains(sessionStatus?.lowercased() ?? "")
+        ["failed", "failure", "error", "system_failure", "request_failure", "expired"].contains(sessionStatus?.lowercased() ?? "")
     }
 
     var firstErrorMessage: String? {

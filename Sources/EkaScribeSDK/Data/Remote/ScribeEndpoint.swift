@@ -71,8 +71,9 @@ enum ScribeEndpoint: RequestProvider {
     var queryItems: [String: String] {
         switch self {
         case .getSession(_, let templateId):
-            guard let templateId else { return [:] }
-            return ["template_id": templateId]
+            var items = ["version": "v2"]
+            if let templateId { items["template_id"] = templateId }
+            return items
         case .getHistory(let count, let oid):
             var items: [String: String] = [:]
             if let count { items["count"] = String(count) }
