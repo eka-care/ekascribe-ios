@@ -67,7 +67,7 @@ enum ScribeDocumentEndpoint: RequestProvider {
     var queryItems: [String: String] {
         switch self {
         case .getSessionDetails(_, let presigned):
-            return ["presigned": presigned ? "true" : "false"]
+            return ["presigned": presigned ? "true" : "false", "version": "v2"]
         case .suggestDoctors(let name, let specialization):
             var items = ["name": name]
             if let specialization, !specialization.isEmpty { items["specialization"] = specialization }

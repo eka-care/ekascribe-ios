@@ -11,6 +11,10 @@ struct CreateSessionRequest: Encodable {
     let sessionMode: String
     let patientDetails: CreateSessionPatientDTO?
     let additionalData: [String: String]?
+    /// Where the session was started: "emr" (from an appointment) or "scribe".
+    let source: String
+    /// The appointment id for "emr", the session id for "scribe".
+    let sourceId: String
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id"
@@ -23,6 +27,8 @@ struct CreateSessionRequest: Encodable {
         case sessionMode = "session_mode"
         case patientDetails = "patient_details"
         case additionalData = "additional_data"
+        case source
+        case sourceId = "source_id"
     }
 }
 
