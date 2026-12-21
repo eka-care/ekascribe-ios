@@ -1,5 +1,8 @@
 @preconcurrency import AVFoundation
 import Foundation
+#if os(iOS)
+import CallKit
+#endif
 
 final class IOSAudioRecorder: AudioRecorder {
     private let engine = AVAudioEngine()
@@ -27,9 +30,19 @@ final class IOSAudioRecorder: AudioRecorder {
     func start() throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .spokenAudio)
-        try session.setPreferredSampleRate(Double(config.sampleRate))
-        try session.setActive(true)
+        if Self.isOnCall {
+            throw ScribeException(code: .microphoneBusy, message: "You're on a call. End the call, then start recording.")
+        }
+        guard session.isInputAvailable else {
+            throw ScribeException(code: .microphoneUnavailable, message: "No microphone is available. Connect a microphone and try again.")
+        }
+        do {
+            try session.setCategory(.playAndRecord, mode: .spokenAudio)
+            try session.setPreferredSampleRate(Double(config.sampleRate))
+            try session.setActive(true)
+        } catch {
+            throw Self.microphoneError(from: error)
+        }
         emitMicInfo(eventName: .micSelected)
         registerObservers()
         #endif
@@ -63,8 +76,44 @@ final class IOSAudioRecorder: AudioRecorder {
 
         installAudioTap()
         engine.prepare()
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            throw Self.microphoneError(from: error)
+        }
         logger.info("Recorder", "Started recording: hw=\(hwFormat.sampleRate)Hz → target=\(config.sampleRate)Hz, needsConversion=\(needsConversion)")
+    }
+
+    #if os(iOS)
+    /// True while a phone or VoIP call is in progress; the system keeps the mic for the call.
+    private static var isOnCall: Bool {
+        CXCallObserver().calls.contains { !$0.hasEnded }
+    }
+    #endif
+
+    /// Turns an audio session or engine failure into an error that says why the mic can't be used.
+    private static func microphoneError(from error: Error) -> ScribeException {
+        let nsError = error as NSError
+        #if os(iOS)
+        let busyCodes: Set<Int> = [
+            AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue,
+            AVAudioSession.ErrorCode.insufficientPriority.rawValue,
+            AVAudioSession.ErrorCode.isBusy.rawValue,
+            AVAudioSession.ErrorCode.cannotStartRecording.rawValue,
+            AVAudioSession.ErrorCode.siriIsRecording.rawValue
+        ]
+        if busyCodes.contains(nsError.code) || isOnCall {
+            return ScribeException(
+                code: .microphoneBusy,
+                message: "The microphone is being used by a call or another app. Close it, then start recording.",
+                cause: error
+            )
+        }
+        if !AVAudioSession.sharedInstance().isInputAvailable {
+            return ScribeException(code: .microphoneUnavailable, message: "No microphone is available. Connect a microphone and try again.", cause: error)
+        }
+        #endif
+        return ScribeException(code: .recorderSetupFailed, message: "The microphone couldn't start. Try again.", cause: error)
     }
 
     private func installAudioTap() {
@@ -160,15 +209,18 @@ final class IOSAudioRecorder: AudioRecorder {
         isPaused = true
     }
 
-    func resume() {
-        isPaused = false
-
+    /// Throws when the mic still can't be used (a call is on, or another app holds it),
+    /// leaving the recorder paused.
+    func resume() throws {
         #if os(iOS)
+        if Self.isOnCall {
+            throw ScribeException(code: .microphoneBusy, message: "You're on a call. End the call, then resume recording.")
+        }
         do {
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {
             logger.error("Recorder", "Failed to reactivate AVAudioSession on resume", error)
-            return
+            throw Self.microphoneError(from: error)
         }
         #endif
 
@@ -177,7 +229,7 @@ final class IOSAudioRecorder: AudioRecorder {
 
         guard newHwFormat.sampleRate > 0, newHwFormat.channelCount > 0 else {
             logger.warn("Recorder", "Invalid hardware format on resume: \(newHwFormat)")
-            return
+            throw ScribeException(code: .microphoneUnavailable, message: "No microphone is available. Connect a microphone and try again.")
         }
 
         if let tgtFormat = targetFormat {
@@ -204,8 +256,10 @@ final class IOSAudioRecorder: AudioRecorder {
                 logger.info("Recorder", "Audio engine restarted on resume")
             } catch {
                 logger.error("Recorder", "Failed to restart audio engine on resume", error)
+                throw Self.microphoneError(from: error)
             }
         }
+        isPaused = false
     }
 
     #if os(iOS)
@@ -254,9 +308,6 @@ final class IOSAudioRecorder: AudioRecorder {
     }
 
     private func handleRouteChange() {
-        // Notify client of temporary pause during mic switch
-        onAudioFocusChanged?(false)
-
         guard engine.isRunning else {
             logger.warn("Recorder", "Audio engine stopped during route change, attempting restart")
             do {
@@ -311,9 +362,6 @@ final class IOSAudioRecorder: AudioRecorder {
         } catch {
             logger.error("Recorder", "Failed to reinstall tap/restart engine after route change", error)
         }
-
-        // Notify client recording can resume
-        onAudioFocusChanged?(true)
     }
 
     private func emitMicInfo(eventName: SessionEventName) {

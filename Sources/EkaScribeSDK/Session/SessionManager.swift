@@ -179,10 +179,11 @@ final class SessionManager: @unchecked Sendable {
             try pipeline?.start()
         } catch {
             transition(to: .error)
-            let scribeError = ScribeError(code: .recorderSetupFailed, message: "Recorder setup failed: \(error.localizedDescription)")
+            let scribeError = (error as? ScribeException).map { ScribeError(code: $0.code, message: $0.message) }
+                ?? ScribeError(code: .recorderSetupFailed, message: "The microphone couldn't start. Try again.")
             delegate?.scribe(EkaScribe.shared, didFailWithError: scribeError)
             onError(scribeError)
-            eventEmitter?.emit(.recorderSetupFailed, .error, scribeError.message)
+            eventEmitter?.emit(.recorderSetupFailed, .error, "\(scribeError.code.rawValue): \(scribeError.message)", ["error": error.localizedDescription])
             cleanup()
             return
         }
@@ -196,6 +197,9 @@ final class SessionManager: @unchecked Sendable {
         onStart(sessionId)
     }
 
+    /// Paused because a call or another app took the mic (not by the user).
+    private var pausedForMic = false
+
     enum PauseReason: String {
         case user = "USER"
         case micInUse = "MIC_IN_USE"
@@ -207,6 +211,7 @@ final class SessionManager: @unchecked Sendable {
         guard currentState == .recording else { return }
         pipeline?.pause()
         pauseClock()
+        pausedForMic = reason == .micInUse
         transition(to: .paused)
         eventEmitter?.emit(.sessionPaused, .info, "Session paused", ["reason": reason.rawValue])
         if let id = activeSessionId {
@@ -217,7 +222,18 @@ final class SessionManager: @unchecked Sendable {
     func resume() {
         logger.info("SessionManager", "resume requested session=\(activeSessionId ?? "nil") state=\(currentState.rawValue)")
         guard currentState == .paused else { return }
-        pipeline?.resume()
+        do {
+            try pipeline?.resume()
+        } catch {
+            // The mic is still taken (call in progress, or another app): stay paused and say why.
+            let message = (error as? ScribeException)?.message ?? "The microphone couldn't start. Try again."
+            logger.warn("SessionManager", "resume failed: \(message)")
+            eventEmitter?.emit(.recorderSetupFailed, .error, "Resume failed: \(message)", ["error": error.localizedDescription])
+            pausedForMic = true
+            raise(.micInUse)
+            return
+        }
+        pausedForMic = false
         resumeClock()
         transition(to: .recording)
         eventEmitter?.emit(.sessionResumed, .info, "Session resumed")
@@ -694,6 +710,8 @@ final class SessionManager: @unchecked Sendable {
                 if !hasFocus, currentState == .recording {
                     pause(reason: .micInUse)
                     raise(.micInUse)
+                } else if hasFocus, currentState == .paused, pausedForMic {
+                    raise(.micAvailable)
                 }
                 eventEmitter?.emit(.audioFocusChanged, .info, hasFocus ? "Audio focus gained" : "Audio focus lost", ["hasFocus": "\(hasFocus)"])
                 delegate?.scribe(EkaScribe.shared, didChangeAudioFocus: hasFocus)

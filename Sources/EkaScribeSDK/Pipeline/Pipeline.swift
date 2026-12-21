@@ -140,8 +140,8 @@ final class Pipeline: PipelineProtocol, @unchecked Sendable {
         recorder.pause()
     }
 
-    func resume() {
-        recorder.resume()
+    func resume() throws {
+        try recorder.resume()
     }
 
     func stop() async -> FullAudioResult? {
