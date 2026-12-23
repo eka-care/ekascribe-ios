@@ -5,7 +5,7 @@ protocol PipelineProtocol: AnyObject {
     func start() throws
     func startCoroutines()
     func pause()
-    func resume()
+    func resume() throws
     func stop() async -> FullAudioResult?
     func cancel()
     func resumeUploads(bid: String)

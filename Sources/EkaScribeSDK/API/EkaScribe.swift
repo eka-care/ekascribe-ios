@@ -14,6 +14,7 @@ public final class EkaScribe: @unchecked Sendable {
     var documentService: ScribeDocumentServiceProtocol?
     private var modelDownloader: ModelDownloader?
     private var networkMonitor: NetworkMonitor?
+    private var outputDir: URL?
     private var offlineSync: OfflineSessionSync?
     private var isInitialized = false
     private var config: EkaScribeConfig?
@@ -75,6 +76,7 @@ public final class EkaScribe: @unchecked Sendable {
 
         let outputDir = filesDir.appendingPathComponent("output")
         try? FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+        self.outputDir = outputDir
 
         let pipelineFactory = Pipeline.Factory(
             config: config,
@@ -575,6 +577,14 @@ public final class EkaScribe: @unchecked Sendable {
             return nil
         }
         return URL(fileURLWithPath: path)
+    }
+
+    /// The recording of any session made on this device, while its file is still here.
+    public func getFullAudioFile(sessionId: String) -> URL? {
+        guard let outputDir else { return nil }
+        return ["\(sessionId)_full_audio.m4a_", "\(sessionId)_full_audio.m4a"]
+            .map { outputDir.appendingPathComponent($0) }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     public func destroy() {

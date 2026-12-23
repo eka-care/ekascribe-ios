@@ -74,7 +74,7 @@ final class PipelineEdgeCaseTests: XCTestCase {
         for _ in 0..<5 {
             pipeline.pause()
             XCTAssertTrue(recorder.pauseCalled)
-            pipeline.resume()
+            try pipeline.resume()
             XCTAssertTrue(recorder.resumeCalled)
         }
     }
@@ -156,7 +156,7 @@ final class PipelineEdgeCaseTests: XCTestCase {
         let (pipeline, _, _) = makePipeline()
         try pipeline.start()
         // Resume without prior pause should not crash
-        pipeline.resume()
+        try pipeline.resume()
         XCTAssertTrue(recorder.resumeCalled)
     }
 }

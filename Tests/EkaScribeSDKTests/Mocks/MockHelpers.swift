@@ -223,7 +223,7 @@ final class MockAudioRecorder: AudioRecorder {
     }
     func stop() { stopCalled = true }
     func pause() { pauseCalled = true }
-    func resume() { resumeCalled = true }
+    func resume() throws { resumeCalled = true }
 }
 
 // MARK: - MockAudioAnalyser
@@ -418,7 +418,7 @@ final class MockPipeline: PipelineProtocol {
     }
     func startCoroutines() { startCoroutinesCalled = true }
     func pause() { pauseCalled = true }
-    func resume() { resumeCalled = true }
+    func resume() throws { resumeCalled = true }
     func stop() async -> FullAudioResult? {
         stopCalled = true
         return stopResult

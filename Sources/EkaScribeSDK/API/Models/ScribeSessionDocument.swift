@@ -154,9 +154,12 @@ public struct ScribeSessionDocument: Sendable, Identifiable, Hashable {
     }
 
     public var lastPublishedAt: Date? {
-        guard let webhook = publish?["emr_webhook"],
-              webhook["status"]?.stringValue != "unpublished" else { return nil }
-        let raw = webhook["published_at"]?.numberValue ?? webhook["updated_at"]?.numberValue
+        guard let webhook = publish?["emr_webhook"] else { return nil }
+        let status = webhook["status"]?.stringValue?.lowercased() ?? ""
+        guard status != "unpublished" else { return nil }
+        // After a failure `updated_at` is when it failed; only `published_at` is an earlier success.
+        let hasFailed = ["failed", "failure", "error"].contains(status)
+        let raw = webhook["published_at"]?.numberValue ?? (hasFailed ? nil : webhook["updated_at"]?.numberValue)
         return raw.map(ScribeDateParsing.date(fromEpoch:))
     }
 }

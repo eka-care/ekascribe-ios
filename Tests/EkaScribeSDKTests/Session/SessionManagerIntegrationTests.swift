@@ -87,6 +87,7 @@ final class SessionManagerIntegrationTests: XCTestCase {
 
         // Resume
         sut.resume()
+        for _ in 0..<60 where delegate.didResumeSessionId == nil { try? await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertEqual(sut.currentState, .recording)
         XCTAssertNotNil(delegate.didResumeSessionId)
 
