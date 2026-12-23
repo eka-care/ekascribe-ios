@@ -219,11 +219,27 @@ final class SessionManager: @unchecked Sendable {
         }
     }
 
+    private var isResuming = false
+
     func resume() {
         logger.info("SessionManager", "resume requested session=\(activeSessionId ?? "nil") state=\(currentState.rawValue)")
+        guard currentState == .paused, !isResuming else { return }
+        isResuming = true
+        // Resuming reactivates the AVAudioSession, which blocks and must not run on the main thread.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let result = Result<Void, Error> { _ = try self.pipeline?.resume() }
+            DispatchQueue.main.async { [weak self] in
+                self?.finishResume(result)
+            }
+        }
+    }
+
+    private func finishResume(_ result: Result<Void, Error>) {
+        isResuming = false
         guard currentState == .paused else { return }
         do {
-            try pipeline?.resume()
+            try result.get()
         } catch {
             // The mic is still taken (call in progress, or another app): stay paused and say why.
             let message = (error as? ScribeException)?.message ?? "The microphone couldn't start. Try again."
