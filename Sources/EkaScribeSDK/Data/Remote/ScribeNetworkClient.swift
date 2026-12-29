@@ -13,7 +13,8 @@ final class ScribeNetworkClient: @unchecked Sendable {
         clientInfo: ScribeClientInfo,
         tokenStorage: any EkaScribeTokenStorage,
         refreshTokenPath: String,
-        logger: Logger
+        logger: Logger,
+        configuration: URLSessionConfiguration = .af.default
     ) {
         let interceptor = AuthInterceptor(
             baseURL: baseURL,
@@ -23,7 +24,7 @@ final class ScribeNetworkClient: @unchecked Sendable {
             logger: logger
         )
         let eventMonitors: [EventMonitor] = [APILogger(logger: logger)]
-        self.session = Session(interceptor: interceptor, eventMonitors: eventMonitors)
+        self.session = Session(configuration: configuration, interceptor: interceptor, eventMonitors: eventMonitors)
         self.baseURL = baseURL
         self.logger = logger
     }
@@ -72,6 +73,10 @@ final class ScribeNetworkClient: @unchecked Sendable {
         case .failure(let afError):
             if afError.isSessionTaskError || afError.isExplicitlyCancelledError {
                 return .networkError(afError)
+            }
+            // Accepted with no body (202), or one we don't read: the request still succeeded.
+            if (200..<300).contains(statusCode), let empty = EmptyResponse() as? T {
+                return .success(empty, statusCode: statusCode)
             }
             if let data = response.data {
                 let info = extractErrorInfo(data: data)

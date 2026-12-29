@@ -10,6 +10,9 @@ final class IOSAudioRecorder: AudioRecorder {
     private let logger: Logger
     private var frameIndex: Int = 0
     private var isPaused = false
+    /// Resuming runs off the main thread, so a stop can arrive while the mic is still being reactivated.
+    private let resumeStopLock = NSLock()
+    private var isStopped = false
     private var interruptionObserver: NSObjectProtocol?
     private var routeChangeObserver: NSObjectProtocol?
 
@@ -183,6 +186,9 @@ final class IOSAudioRecorder: AudioRecorder {
     }
 
     func stop() {
+        resumeStopLock.lock()
+        defer { resumeStopLock.unlock() }
+        isStopped = true
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         converter = nil
@@ -212,6 +218,10 @@ final class IOSAudioRecorder: AudioRecorder {
     /// Throws when the mic still can't be used (a call is on, or another app holds it),
     /// leaving the recorder paused.
     func resume() throws {
+        resumeStopLock.lock()
+        defer { resumeStopLock.unlock() }
+        // Already ended or cancelled: turning the mic back on would leave it running with no session.
+        guard !isStopped else { return }
         #if os(iOS)
         if Self.isOnCall {
             throw ScribeException(code: .microphoneBusy, message: "You're on a call. End the call, then resume recording.")

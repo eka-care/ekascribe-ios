@@ -69,6 +69,8 @@ final class SessionManagerAlertTests: XCTestCase {
         advance(seconds: 50)
         XCTAssertEqual(sut.recordedDurationMs, 10_000)
         sut.resume()
+        let resumed = await waitFor { self.sut.currentState == .recording }
+        XCTAssertTrue(resumed)
         advance(seconds: 5)
         XCTAssertEqual(sut.recordedDurationMs, 15_000)
     }

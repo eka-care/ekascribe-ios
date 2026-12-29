@@ -160,5 +160,6 @@ struct DocumentDTO: Decodable {
 }
 
 struct EmptyResponse: Decodable {
+    init() {}
     init(from decoder: Decoder) throws {}
 }

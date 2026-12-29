@@ -50,6 +50,16 @@ final class SessionDocumentMappingTests: XCTestCase {
         XCTAssertNil(EkaScribe.mapSessionDocument(dto, sessionId: "s")?.lastPublishedAt)
     }
 
+    func testFailedPublishIsNotShownAsPublished() throws {
+        func date(_ webhook: String) throws -> Date? {
+            let dto = try decode(SessionDocumentDTO.self, #"{"document_id": "d", "publish": {"emr_webhook": \#(webhook)}}"#)
+            return EkaScribe.mapSessionDocument(dto, sessionId: "s")?.lastPublishedAt
+        }
+        XCTAssertNil(try date(#"{"status": "failed", "updated_at": 1764000300}"#))
+        XCTAssertEqual(try date(#"{"status": "failed", "updated_at": 1764000300, "published_at": 1764000000}"#), Date(timeIntervalSince1970: 1764000000))
+        XCTAssertEqual(try date(#"{"status": "success", "updated_at": 1764000300}"#), Date(timeIntervalSince1970: 1764000300))
+    }
+
     func testDocumentDetailPublishedOnlyWhenNotEditedSince() throws {
         let response = try decode(DocumentResponse.self, """
         {"data": {"document_id": "d", "published_at": 1000, "content_updated_at": 2000,
