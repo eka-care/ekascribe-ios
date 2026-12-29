@@ -223,7 +223,7 @@ final class MockAudioRecorder: AudioRecorder {
     }
     func stop() { stopCalled = true }
     func pause() { pauseCalled = true }
-    func resume() { resumeCalled = true }
+    func resume() throws { resumeCalled = true }
 }
 
 // MARK: - MockAudioAnalyser
@@ -402,6 +402,7 @@ final class MockPipeline: PipelineProtocol {
     var stopCalled = false
     var cancelCalled = false
     var stopResult: FullAudioResult?
+    var stopDelayNs: UInt64 = 0
     var startError: Error?
 
     let audioFocusSubject = CurrentValueSubject<Bool, Never>(true)
@@ -418,9 +419,10 @@ final class MockPipeline: PipelineProtocol {
     }
     func startCoroutines() { startCoroutinesCalled = true }
     func pause() { pauseCalled = true }
-    func resume() { resumeCalled = true }
+    func resume() throws { resumeCalled = true }
     func stop() async -> FullAudioResult? {
         stopCalled = true
+        if stopDelayNs > 0 { try? await Task.sleep(nanoseconds: stopDelayNs) }
         return stopResult
     }
     func cancel() { cancelCalled = true }
@@ -562,7 +564,9 @@ final class MockTokenStorage: EkaScribeTokenStorage {
     var savedAccessToken: String?
     var savedRefreshToken: String?
     var sessionExpiredCalled = false
+    var ownerId: String?
 
+    func currentOwnerId() -> String? { ownerId }
     func getAccessToken() -> String? { accessToken }
     func getRefreshToken() -> String? { refreshToken }
 

@@ -16,6 +16,10 @@ public enum ErrorCode: String, Codable, Sendable {
     case pollTimeout
     case transcriptionFailed
     case recorderSetupFailed
+    /// A call or another app is using the microphone.
+    case microphoneBusy
+    /// The device has no usable microphone input.
+    case microphoneUnavailable
     case retryExhausted
     case txnLimitReached
     case noAudioRecorded

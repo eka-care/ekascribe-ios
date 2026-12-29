@@ -294,7 +294,7 @@ final class PipelineTests: XCTestCase {
         pipeline.pause()
         XCTAssertTrue(recorder.pauseCalled)
 
-        pipeline.resume()
+        try pipeline.resume()
         XCTAssertTrue(recorder.resumeCalled)
     }
 }

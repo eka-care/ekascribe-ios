@@ -17,3 +17,9 @@ struct SessionRecord: Codable, FetchableRecord, MutablePersistableRecord {
     var folderName: String?
     var bid: String?
 }
+
+extension SessionRecord {
+    func belongs(to owner: String?) -> Bool {
+        ownerId == nil || ownerId == owner
+    }
+}

@@ -746,7 +746,7 @@ The file is stored at:
 
 ## Cleaning Up
 
-Call `destroy()` when you no longer need the SDK — for example, on logout. This releases all internal resources.
+Call `destroy()` when you no longer need the SDK — for example, on logout. This stops the microphone and releases all internal resources. A recording in progress is kept on the device: it is returned by `getUnfinishedSessions()` after the next `initialize()`. A session that was already ending is finished automatically then.
 
 ```swift
 EkaScribe.shared.destroy()

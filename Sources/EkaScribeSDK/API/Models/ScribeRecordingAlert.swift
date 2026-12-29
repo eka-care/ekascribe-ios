@@ -2,6 +2,8 @@ import Foundation
 
 public enum ScribeRecordingAlert: String, Sendable {
     case micInUse
+    /// The call or app that took the mic has let it go; the session is still paused.
+    case micAvailable
     case stillRecording
     case pausedNoResponse
     case lowBattery

@@ -36,6 +36,8 @@ final class SessionManager: @unchecked Sendable {
     private var reconnectCancellable: AnyCancellable?
     private var reconnectTask: Task<Void, Never>?
     private var isReconnecting = false
+    private var destroyed = false
+    private var isDestroyed: Bool { offlineLock.withLock { destroyed } }
     private var accumulatedMs: Int = 0
     private var segmentStartMs: Int?
     private var monitorTask: Task<Void, Never>?
@@ -88,6 +90,7 @@ final class SessionManager: @unchecked Sendable {
             onError(ScribeError(code: .micPermissionDenied, message: "Microphone permission denied"))
             return
         }
+        guard !isDestroyed else { return }
 
         let current = currentState
         if current != .idle {
@@ -118,7 +121,7 @@ final class SessionManager: @unchecked Sendable {
             state: SessionState.starting.rawValue,
             chunkCount: 0,
             mode: sessionConfig.mode,
-            ownerId: nil,
+            ownerId: config.tokenStorage.currentOwnerId(),
             metadata: nil,
             uploadStage: TransactionStage.initialize.rawValue,
             sessionMetadata: nil,
@@ -134,6 +137,11 @@ final class SessionManager: @unchecked Sendable {
         let initResult: TransactionResult = isOnline
             ? await transactionManager.initTransaction(sessionId: sessionId, sessionConfig: sessionConfig, folderName: folderName)
             : .error(message: "Network unavailable", code: .networkUnavailable)
+
+        guard !isDestroyed else {
+            await abandonStart(sessionId: sessionId)
+            return
+        }
 
         switch initResult {
         case .success(_, let bid):
@@ -179,11 +187,17 @@ final class SessionManager: @unchecked Sendable {
             try pipeline?.start()
         } catch {
             transition(to: .error)
-            let scribeError = ScribeError(code: .recorderSetupFailed, message: "Recorder setup failed: \(error.localizedDescription)")
+            let scribeError = (error as? ScribeException).map { ScribeError(code: $0.code, message: $0.message) }
+                ?? ScribeError(code: .recorderSetupFailed, message: "The microphone couldn't start. Try again.")
             delegate?.scribe(EkaScribe.shared, didFailWithError: scribeError)
             onError(scribeError)
-            eventEmitter?.emit(.recorderSetupFailed, .error, scribeError.message)
+            eventEmitter?.emit(.recorderSetupFailed, .error, "\(scribeError.code.rawValue): \(scribeError.message)", ["error": error.localizedDescription])
             cleanup()
+            return
+        }
+
+        guard !isDestroyed else {
+            await abandonStart(sessionId: sessionId)
             return
         }
 
@@ -196,6 +210,14 @@ final class SessionManager: @unchecked Sendable {
         onStart(sessionId)
     }
 
+    private func abandonStart(sessionId: String) async {
+        cleanup()
+        try? await dataManager.updateUploadStage(sessionId, TransactionStage.cancelled.rawValue)
+    }
+
+    /// Paused because a call or another app took the mic (not by the user).
+    private var pausedForMic = false
+
     enum PauseReason: String {
         case user = "USER"
         case micInUse = "MIC_IN_USE"
@@ -207,6 +229,7 @@ final class SessionManager: @unchecked Sendable {
         guard currentState == .recording else { return }
         pipeline?.pause()
         pauseClock()
+        pausedForMic = reason == .micInUse
         transition(to: .paused)
         eventEmitter?.emit(.sessionPaused, .info, "Session paused", ["reason": reason.rawValue])
         if let id = activeSessionId {
@@ -217,7 +240,18 @@ final class SessionManager: @unchecked Sendable {
     func resume() {
         logger.info("SessionManager", "resume requested session=\(activeSessionId ?? "nil") state=\(currentState.rawValue)")
         guard currentState == .paused else { return }
-        pipeline?.resume()
+        do {
+            try pipeline?.resume()
+        } catch {
+            // The mic is still taken (call in progress, or another app): stay paused and say why.
+            let message = (error as? ScribeException)?.message ?? "The microphone couldn't start. Try again."
+            logger.warn("SessionManager", "resume failed: \(message)")
+            eventEmitter?.emit(.recorderSetupFailed, .error, "Resume failed: \(message)", ["error": error.localizedDescription])
+            pausedForMic = true
+            raise(.micInUse)
+            return
+        }
+        pausedForMic = false
         resumeClock()
         transition(to: .recording)
         eventEmitter?.emit(.sessionResumed, .info, "Session resumed")
@@ -243,7 +277,9 @@ final class SessionManager: @unchecked Sendable {
             // the next launch finds the mark and finishes the upload, end and poll for this session.
             await self.dataManager.updateOfflinePayload(sessionId) { $0.stopInFlight = true }
             await self.runStop(sessionId: sessionId)
-            await self.dataManager.updateOfflinePayload(sessionId) { $0.stopInFlight = nil }
+            if !self.isDestroyed {
+                await self.dataManager.updateOfflinePayload(sessionId) { $0.stopInFlight = nil }
+            }
             self.cleanup()
             backgroundTask.end()
         }
@@ -265,6 +301,7 @@ final class SessionManager: @unchecked Sendable {
             payload.fullAudioPath = fullAudioResult?.filePath
             payload.audioDurationSec = recordedSec > 0 ? recordedSec : nil
         }
+        guard !self.isDestroyed else { return }
         let chunkCount = (try? await self.dataManager.getChunkCount(sessionId: sessionId)) ?? 0
         self.eventEmitter?.emit(.pipelineStopped, .info, "Pipeline stopped", ["chunkCount": "\(chunkCount)"])
         self.delegate?.scribe(EkaScribe.shared, didStopSession: sessionId, chunkCount: chunkCount)
@@ -294,6 +331,7 @@ final class SessionManager: @unchecked Sendable {
             "Upload retry \(allUploaded ? "success" : "partial")"
         )
 
+        guard !self.isDestroyed else { return }
         if !allUploaded {
             if !self.isOnline {
                 await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
@@ -304,6 +342,7 @@ final class SessionManager: @unchecked Sendable {
         }
 
         let stopResult = await self.transactionManager.stopTransaction(sessionId: sessionId)
+        guard !self.isDestroyed else { return }
         if case .error(_, .networkUnavailable) = stopResult {
             await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
             return
@@ -323,7 +362,9 @@ final class SessionManager: @unchecked Sendable {
         self.patchAudioDuration(sessionId: sessionId)
 
         let needsCommit = (try? await self.dataManager.getSession(sessionId))?.uploadStage == TransactionStage.commit.rawValue
+        guard !self.isDestroyed else { return }
         let commitResult = await self.transactionManager.commitTransaction(sessionId: sessionId)
+        guard !self.isDestroyed else { return }
         if case .error(_, .networkUnavailable) = commitResult {
             await self.queueForSync(sessionId: sessionId, fullAudio: fullAudioResult)
             return
@@ -347,6 +388,7 @@ final class SessionManager: @unchecked Sendable {
         let transcriptPollResult = await self.transactionManager.pollResult(
             sessionId: sessionId, templateId: "transcript"
         )
+        guard !self.isDestroyed else { return }
 
         var readyTranscript: SessionResult?
         switch transcriptPollResult {
@@ -373,6 +415,7 @@ final class SessionManager: @unchecked Sendable {
         let fullPollResult = await self.transactionManager.pollResult(
             sessionId: sessionId, templateId: nil
         )
+        guard !self.isDestroyed else { return }
 
         switch fullPollResult {
         case .success(let response):
@@ -524,9 +567,44 @@ final class SessionManager: @unchecked Sendable {
     }
 
     func destroy() {
+        offlineLock.withLock { destroyed = true }
+        delegate = nil
+        eventEmitter = nil
         stopTask?.cancel()
-        cleanup()
-        transition(to: .idle)
+
+        switch currentState {
+        case .stopping, .processing:
+            stopMonitor()
+            flowCancellables.removeAll()
+            reconnectCancellable = nil
+            reconnectTask?.cancel()
+        case .recording, .paused:
+            keepRecording()
+            cleanup()
+            transition(to: .idle)
+        default:
+            cleanup()
+            transition(to: .idle)
+        }
+    }
+
+    private func keepRecording() {
+        guard let pipeline, let sessionId = activeSessionId else { return }
+        pauseClock()
+        let recordedSec = recordedDurationMs / 1000
+        let dataManager = dataManager
+        self.pipeline = nil
+        pipeline.pause()
+
+        let backgroundTask = BackgroundTaskGuard(name: "EkaScribe.keepRecording", logger: logger)
+        Task {
+            let fullAudio = await pipeline.stop()
+            await dataManager.updateOfflinePayload(sessionId) { payload in
+                payload.fullAudioPath = fullAudio?.filePath
+                payload.audioDurationSec = recordedSec > 0 ? recordedSec : nil
+            }
+            backgroundTask.end()
+        }
     }
 
     private func transition(to newState: SessionState) {
@@ -694,6 +772,8 @@ final class SessionManager: @unchecked Sendable {
                 if !hasFocus, currentState == .recording {
                     pause(reason: .micInUse)
                     raise(.micInUse)
+                } else if hasFocus, currentState == .paused, pausedForMic {
+                    raise(.micAvailable)
                 }
                 eventEmitter?.emit(.audioFocusChanged, .info, hasFocus ? "Audio focus gained" : "Audio focus lost", ["hasFocus": "\(hasFocus)"])
                 delegate?.scribe(EkaScribe.shared, didChangeAudioFocus: hasFocus)
