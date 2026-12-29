@@ -119,7 +119,8 @@ public final class EkaScribe: @unchecked Sendable {
             networkMonitor: networkMonitor,
             logger: logger,
             delegate: delegate,
-            activeSessionId: { [weak sessionManager] in sessionManager?.activeId }
+            activeSessionId: { [weak sessionManager] in sessionManager?.activeId },
+            currentOwnerId: { config.tokenStorage.currentOwnerId() }
         )
 
         self.config = config
@@ -189,11 +190,13 @@ public final class EkaScribe: @unchecked Sendable {
     public func getUnfinishedSessions(within interval: TimeInterval = 24 * 60 * 60) async -> [ScribeUnfinishedSession] {
         guard let dataManager = try? requireDM(), let records = try? await dataManager.getAllSessions() else { return [] }
         let activeId = sessionManager?.activeId
+        let owner = config?.tokenStorage.currentOwnerId()
         let cutoff = Int((Date().timeIntervalSince1970 - interval) * 1000)
         let unfinishedStates: Set<String> = [SessionState.recording.rawValue, SessionState.paused.rawValue, SessionState.stopping.rawValue]
         let recoverableStages: Set<String> = [TransactionStage.initialize.rawValue, TransactionStage.stop.rawValue]
         var result: [ScribeUnfinishedSession] = []
         for record in records where record.sessionId != activeId
+            && record.belongs(to: owner)
             && record.createdAt >= cutoff
             && unfinishedStates.contains(record.state)
             && recoverableStages.contains(record.uploadStage)
@@ -223,6 +226,10 @@ public final class EkaScribe: @unchecked Sendable {
             }
             try? await dataManager.updateSessionState(sessionId, SessionState.processing.rawValue)
             let progress = await transactionManager.checkAndProgress(sessionId: sessionId, force: true)
+            if case .error(let message, .authenticationRequired) = progress {
+                await queueForSync(sessionId)
+                return .failure(ScribeError(code: .authenticationRequired, message: message))
+            }
             if case .error(let message, let code) = progress {
                 try? await dataManager.updateSessionState(sessionId, SessionState.error.rawValue)
                 return .failure(ScribeException(code: code ?? .unknown, message: message))
@@ -334,7 +341,8 @@ public final class EkaScribe: @unchecked Sendable {
     public func getSessions() async throws -> [ScribeSession] {
         let dataManager = try requireDM()
         let sessions = try await dataManager.getAllSessions()
-        return sessions.compactMap(Self.mapSession)
+        let owner = config?.tokenStorage.currentOwnerId()
+        return sessions.filter { $0.belongs(to: owner) }.compactMap(Self.mapSession)
     }
 
     public func getSession(_ sessionId: String) async throws -> ScribeSession? {
@@ -345,7 +353,11 @@ public final class EkaScribe: @unchecked Sendable {
 
     public func retrySession(_ sessionId: String, forceCommit: Bool = false) async throws -> TransactionResult {
         let transactionManager = try requireTxnManager()
-        return await transactionManager.checkAndProgress(sessionId: sessionId, force: forceCommit)
+        let result = await transactionManager.checkAndProgress(sessionId: sessionId, force: forceCommit)
+        if case .error(_, .authenticationRequired) = result {
+            await queueForSync(sessionId)
+        }
+        return result
     }
 
     public func getSessionOutput(_ sessionId: String) async -> Result<SessionResult, Error> {

@@ -6,6 +6,7 @@ final class OfflineSessionSyncTests: XCTestCase {
     private var dataManager: MockDataManager!
     private var delegate: MockEkaScribeDelegate!
     private var sut: OfflineSessionSync!
+    private var ownerId: String?
     private let sessionId = "offline-1"
     private var nowMs = 0
     private let hourMs = 60 * 60 * 1000
@@ -35,7 +36,8 @@ final class OfflineSessionSyncTests: XCTestCase {
             logger: MockLogger(),
             delegate: delegate,
             pollRounds: 2,
-            now: { [unowned self] in self.nowMs }
+            now: { [unowned self] in self.nowMs },
+            currentOwnerId: { [unowned self] in self.ownerId }
         )
     }
 
@@ -84,6 +86,41 @@ final class OfflineSessionSyncTests: XCTestCase {
 
     private func markStopInFlight() async {
         await dataManager.updateOfflinePayload(sessionId) { $0.stopInFlight = true }
+    }
+
+    func testOnlyTheOwnerSeesAndSyncsARecording() async throws {
+        try await saveQueuedSession(stage: .stop, withChunk: true)
+        dataManager.sessions[sessionId]?.ownerId = "doctor-a"
+
+        ownerId = "doctor-b"
+        let hiddenFromOthers = await sut.pendingRecords().isEmpty
+        XCTAssertTrue(hiddenFromOthers)
+        await sut.syncPendingAndWait()
+        XCTAssertEqual(apiService.stopCallCount, 0)
+
+        ownerId = nil
+        await sut.syncPendingAndWait()
+        XCTAssertEqual(apiService.stopCallCount, 0)
+        XCTAssertEqual(payload?.awaitingSync, true)
+
+        ownerId = "doctor-a"
+        let synced = await runAndWait { self.apiService.stopCallCount == 1 }
+        XCTAssertTrue(synced)
+    }
+
+    func testRecordingWithoutOwnerStillSyncs() async throws {
+        try await saveQueuedSession(stage: .stop, withChunk: true)
+        ownerId = "doctor-b"
+        let synced = await runAndWait { self.apiService.stopCallCount == 1 }
+        XCTAssertTrue(synced)
+    }
+
+    func testNothingSyncsAfterStop() async throws {
+        try await saveQueuedSession(stage: .stop, withChunk: true)
+        sut.stop()
+        await sut.syncPendingAndWait()
+        XCTAssertEqual(apiService.stopCallCount, 0)
+        XCTAssertEqual(payload?.awaitingSync, true)
     }
 
     func testInterruptedStopIsQueuedForSync() async throws {

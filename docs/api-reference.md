@@ -460,6 +460,7 @@ Provides token management. Implement and pass to `EkaScribeConfig`.
 | `getRefreshToken()` | `() -> String?` | Returns the current refresh token, or `nil` if not available. |
 | `saveTokens(accessToken:refreshToken:)` | `(String, String) -> Void` | Called after a successful token refresh. Persist both tokens. |
 | `onSessionExpired()` | `() -> Void` | Called when the refresh token itself is rejected. Redirect user to login. |
+| `currentOwnerId()` | `() -> String?` | Optional. A stable id for the signed-in user. Recordings saved on the device are only listed and uploaded for the user who made them. Defaults to `nil`. |
 
 ---
 

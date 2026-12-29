@@ -18,6 +18,7 @@ final class OfflineSessionSync: @unchecked Sendable {
     private let pollRounds: Int
     private let now: () -> Int
     private let activeSessionId: () -> String?
+    private let currentOwnerId: () -> String?
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     static let maxAgeMs = 24 * 60 * 60 * 1000
@@ -26,6 +27,7 @@ final class OfflineSessionSync: @unchecked Sendable {
     private let lock = NSLock()
     private var isRunning = false
     private var runAgain = false
+    private var isStopped = false
     private var syncingId: String?
     private var cancellable: AnyCancellable?
 
@@ -38,7 +40,8 @@ final class OfflineSessionSync: @unchecked Sendable {
         delegate: EkaScribeDelegate?,
         pollRounds: Int = 20,
         now: @escaping () -> Int = { Int(Date().timeIntervalSince1970 * 1000) },
-        activeSessionId: @escaping () -> String? = { nil }
+        activeSessionId: @escaping () -> String? = { nil },
+        currentOwnerId: @escaping () -> String? = { nil }
     ) {
         self.dataManager = dataManager
         self.transactionManager = transactionManager
@@ -49,6 +52,7 @@ final class OfflineSessionSync: @unchecked Sendable {
         self.pollRounds = pollRounds
         self.now = now
         self.activeSessionId = activeSessionId
+        self.currentOwnerId = currentOwnerId
     }
 
     func start() {
@@ -86,7 +90,13 @@ final class OfflineSessionSync: @unchecked Sendable {
     }
 
     func stop() {
+        lock.withLock { isStopped = true }
         cancellable = nil
+        delegate = nil
+    }
+
+    private func canSync(_ record: SessionRecord) -> Bool {
+        !lock.withLock { isStopped } && record.belongs(to: currentOwnerId())
     }
 
     var currentSyncingId: String? {
@@ -157,6 +167,7 @@ final class OfflineSessionSync: @unchecked Sendable {
                 payload.syncError = Self.expiredMessage
             }
             logger.warn("OfflineSync", "Session \(sessionId) expired before it could be uploaded")
+            guard record.belongs(to: currentOwnerId()) else { continue }
             SessionEventEmitter(delegate: delegate, scribe: EkaScribe.shared, sessionId: sessionId)
                 .emit(.sessionSyncFailed, .error, Self.expiredMessage)
             delegate?.scribe(EkaScribe.shared, didFailSyncingSession: sessionId, error: ScribeError(code: .sessionExpired, message: Self.expiredMessage))
@@ -181,7 +192,9 @@ final class OfflineSessionSync: @unchecked Sendable {
 
     func pendingRecords() async -> [(SessionRecord, OfflineSessionPayload)] {
         let records = (try? await dataManager.getAllSessions()) ?? []
+        let owner = currentOwnerId()
         return records
+            .filter { $0.belongs(to: owner) }
             .compactMap { record -> (SessionRecord, OfflineSessionPayload)? in
                 guard !Self.settledStages.contains(record.uploadStage),
                       let payload = OfflineSessionPayload.decode(record.metadata),
@@ -195,7 +208,7 @@ final class OfflineSessionSync: @unchecked Sendable {
         logger.debug("OfflineSync", "sync pass start")
         await expireStaleSessions()
         for (record, payload) in await pendingRecords() where payload.awaitingSync {
-            guard networkMonitor.isConnected else { return }
+            guard networkMonitor.isConnected, canSync(record) else { return }
             lock.withLock { syncingId = record.sessionId }
             let outcome = await sync(record, payload: payload)
             lock.withLock { syncingId = nil }
@@ -227,6 +240,7 @@ final class OfflineSessionSync: @unchecked Sendable {
             }
         }
 
+        guard canSync(record) else { return .later }
         if let prepare = EkaScribe.shared.prepareSyncedSession {
             await prepare(sessionId)
         }
@@ -245,6 +259,7 @@ final class OfflineSessionSync: @unchecked Sendable {
                 logger.warn("OfflineSync", "Chunks still pending for \(sessionId)")
                 return networkMonitor.isConnected ? .later : .offline
             }
+            guard canSync(record) else { return .later }
             let stopResult = await transactionManager.stopTransaction(sessionId: sessionId)
             if case .error(let message, let code) = stopResult {
                 if Self.isRetryLater(code) { return .offline }
@@ -255,6 +270,7 @@ final class OfflineSessionSync: @unchecked Sendable {
             endedNow = true
         }
 
+        guard canSync(record) else { return .later }
         if await stage(of: sessionId) == .commit {
             let commitResult = await transactionManager.commitTransaction(sessionId: sessionId)
             if case .error(let message, let code) = commitResult {
@@ -264,6 +280,7 @@ final class OfflineSessionSync: @unchecked Sendable {
             }
         }
 
+        guard canSync(record) else { return .later }
         if endedNow {
             await patchAudioDuration(sessionId, payload: payload, emitter: emitter)
             uploadFullAudio(sessionId, payload: payload)
@@ -293,7 +310,7 @@ final class OfflineSessionSync: @unchecked Sendable {
         for _ in 0..<pollRounds {
             let result = await transactionManager.pollResult(sessionId: sessionId, templateId: nil)
             guard case .timeout = result else { return result }
-            guard networkMonitor.isConnected else { return .timeout }
+            guard networkMonitor.isConnected, !lock.withLock({ isStopped }) else { return .timeout }
         }
         return .timeout
     }

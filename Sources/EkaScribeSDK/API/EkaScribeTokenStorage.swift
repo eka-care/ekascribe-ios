@@ -13,4 +13,9 @@ public protocol EkaScribeTokenStorage: AnyObject, Sendable {
     func getRefreshToken() -> String?
     func saveTokens(accessToken: String, refreshToken: String)
     func onSessionExpired()
+    func currentOwnerId() -> String?
+}
+
+public extension EkaScribeTokenStorage {
+    func currentOwnerId() -> String? { nil }
 }
